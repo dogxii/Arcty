@@ -1,6 +1,20 @@
 # Arcty
 
+![Status: Alpha](https://img.shields.io/badge/status-alpha-orange)
+![Platform: macOS 14+ Apple Silicon](https://img.shields.io/badge/platform-macOS%2014%2B%20(arm64)-blue)
+![License: MIT](https://img.shields.io/badge/license-MIT-green)
+
+> **Alpha Preview (`v0.1.0-alpha.1`)**: Arcty is currently in early **Alpha**. Core terminal rendering, `zmx` session persistence, splits, worktrees, and the review inspector are usable for daily workflows, while APIs, shortcuts, and storage formats may still evolve rapidly.
+
 A lightweight, native macOS terminal workspace (`macOS 14.0+`) combining **Arc-style session organization**, **`opencode-rune`-inspired minimal review aesthetics**, **120Hz GPU rendering via `libghostty`**, and **undying background persistence via `zmx`**.
+
+## Download (Alpha)
+
+Download `Arcty-arm64.dmg` from [GitHub Releases](https://github.com/dogxii/Arcty/releases), drag **Arcty.app** to **Applications**, and (since Alpha builds are ad-hoc signed without Apple notarization yet) run once if macOS Gatekeeper prompts:
+
+```bash
+xattr -cr /Applications/Arcty.app
+```
 
 ## Highlights
 
