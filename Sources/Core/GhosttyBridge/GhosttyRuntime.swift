@@ -1,0 +1,413 @@
+import AppKit
+import Foundation
+import GhosttyKit
+import UserNotifications
+
+// MARK: - Top-Level Nonisolated C Callbacks (Safe from Ghostty Renderer / IO Threads in Swift 6!)
+
+private func arctyGhosttyWakeupCB(_ userdata: UnsafeMutableRawPointer?) {
+    guard let userdata else { return }
+    let runtime = Unmanaged<GhosttyRuntime>.fromOpaque(userdata).takeUnretainedValue()
+    DispatchQueue.main.async {
+        runtime.tick()
+    }
+}
+
+private func arctyGhosttyActionCB(
+    _ app: ghostty_app_t?,
+    _ target: ghostty_target_s,
+    _ action: ghostty_action_s
+) -> Bool {
+    guard let app else { return false }
+    return GhosttyRuntime.handleAction(app: app, target: target, action: action)
+}
+
+private func arctyGhosttyReadClipboardCB(
+    _ userdata: UnsafeMutableRawPointer?,
+    _ loc: ghostty_clipboard_e,
+    _ state: UnsafeMutableRawPointer?,
+    _ mimes: UnsafePointer<UnsafePointer<CChar>?>?,
+    _ mimesLen: Int,
+    _ list: Bool
+) -> ghostty_clipboard_read_result_e {
+    GhosttyRuntime.handleReadClipboard(
+        userdata: userdata,
+        location: loc,
+        state: state,
+        mimes: mimes,
+        mimesLen: mimesLen,
+        list: list
+    )
+}
+
+private func arctyGhosttyConfirmReadClipboardCB(
+    _ userdata: UnsafeMutableRawPointer?,
+    _ confirm: UnsafePointer<ghostty_clipboard_confirm_s>?,
+    _ state: UnsafeMutableRawPointer?,
+    _ request: ghostty_clipboard_request_e
+) {
+    guard let userdata, let confirm else { return }
+    let view = Unmanaged<TerminalSurfaceView>.fromOpaque(userdata).takeUnretainedValue()
+    guard let surface = view.surface else { return }
+    var complete = ghostty_clipboard_complete_s(
+        contents: confirm.pointee.contents,
+        contents_len: confirm.pointee.contents_len,
+        available: confirm.pointee.available,
+        available_len: confirm.pointee.available_len,
+        confirmed: true,
+        remember: true
+    )
+    ghostty_surface_complete_clipboard_request(surface, &complete, state)
+}
+
+private func arctyGhosttyWriteClipboardCB(
+    _ userdata: UnsafeMutableRawPointer?,
+    _ loc: ghostty_clipboard_e,
+    _ contents: UnsafePointer<ghostty_clipboard_content_s>?,
+    _ len: Int,
+    _ confirm: Bool
+) {
+    GhosttyRuntime.handleWriteClipboard(contents: contents, len: len)
+}
+
+private func arctyGhosttyCloseSurfaceCB(
+    _ userdata: UnsafeMutableRawPointer?,
+    _ processAlive: Bool
+) {
+    guard let userdata else { return }
+    let view = Unmanaged<TerminalSurfaceView>.fromOpaque(userdata).takeUnretainedValue()
+    DispatchQueue.main.async {
+        view.handleSurfaceClosed()
+    }
+}
+
+/// Global singleton owning `ghostty_app_t` and `ghostty_config_t`.
+/// Reads the user's existing ~/.config/ghostty/config automatically and routes
+/// OSC callbacks (PWD, Title, Bell, Desktop Notification, Open URL) to Arcty.
+@MainActor
+public final class GhosttyRuntime {
+    public static let shared = GhosttyRuntime()
+
+    public private(set) var app: ghostty_app_t?
+    public private(set) var config: ghostty_config_t?
+
+    public var onOpenLocalFile: ((URL, Int?) -> Void)?
+    public var onSurfaceRequestedSplit: ((String, SplitAxis) -> Void)?
+    public var onSurfaceRequestedNewTab: (() -> Void)?
+
+    private var initialized = false
+
+    private init() {}
+
+    public func bootstrap() {
+        guard !initialized else { return }
+        initialized = true
+
+        _ = ghostty_init(0, nil)
+
+        guard let cfg = ghostty_config_new() else {
+            NSLog("[Arcty] ghostty_config_new failed")
+            return
+        }
+        ghostty_config_load_default_files(cfg)
+        ghostty_config_load_recursive_files(cfg)
+        ghostty_config_finalize(cfg)
+        self.config = cfg
+        ThemeEngine.shared.syncWithGhosttyConfig(cfg)
+
+        var runtimeCfg = ghostty_runtime_config_s(
+            userdata: Unmanaged.passUnretained(self).toOpaque(),
+            supports_selection_clipboard: true,
+            wakeup_cb: arctyGhosttyWakeupCB,
+            action_cb: arctyGhosttyActionCB,
+            read_clipboard_cb: arctyGhosttyReadClipboardCB,
+            confirm_read_clipboard_cb: arctyGhosttyConfirmReadClipboardCB,
+            write_clipboard_cb: arctyGhosttyWriteClipboardCB,
+            close_surface_cb: arctyGhosttyCloseSurfaceCB
+        )
+
+        guard let createdApp = ghostty_app_new(&runtimeCfg, cfg) else {
+            NSLog("[Arcty] ghostty_app_new failed")
+            return
+        }
+        self.app = createdApp
+        ghostty_app_set_focus(createdApp, NSApp.isActive)
+
+        let center = NotificationCenter.default
+        center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                if let app = self?.app { ghostty_app_set_focus(app, true) }
+            }
+        }
+        center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                if let app = self?.app { ghostty_app_set_focus(app, false) }
+            }
+        }
+        center.addObserver(forName: NSTextInputContext.keyboardSelectionDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                if let app = self?.app { ghostty_app_keyboard_changed(app) }
+            }
+        }
+    }
+
+    public func tick() {
+        guard let app else { return }
+        ghostty_app_tick(app)
+    }
+
+    // MARK: - Nonisolated C Callback Handlers
+
+    nonisolated static func handleAction(
+        app: ghostty_app_t,
+        target: ghostty_target_s,
+        action: ghostty_action_s
+    ) -> Bool {
+        let surfaceView: TerminalSurfaceView? = {
+            guard target.tag == GHOSTTY_TARGET_SURFACE,
+                  let surface = target.target.surface,
+                  let ud = ghostty_surface_userdata(surface) else {
+                return nil
+            }
+            return Unmanaged<TerminalSurfaceView>.fromOpaque(ud).takeUnretainedValue()
+        }()
+
+        switch action.tag {
+        case GHOSTTY_ACTION_PWD:
+            if let pwdPtr = action.action.pwd.pwd {
+                let pwd = String(cString: pwdPtr)
+                if let paneID = surfaceView?.paneID {
+                    DispatchQueue.main.async {
+                        WorkspaceStore.shared.updatePaneMetadata(paneID: paneID, cwd: pwd)
+                    }
+                }
+            }
+            return true
+
+        case GHOSTTY_ACTION_SET_TITLE, GHOSTTY_ACTION_SET_TAB_TITLE:
+            if let titlePtr = action.action.set_title.title {
+                let title = String(cString: titlePtr)
+                if let paneID = surfaceView?.paneID {
+                    DispatchQueue.main.async {
+                        WorkspaceStore.shared.updatePaneMetadata(paneID: paneID, title: title)
+                    }
+                }
+            }
+            return true
+
+        case GHOSTTY_ACTION_RING_BELL:
+            if let paneID = surfaceView?.paneID {
+                DispatchQueue.main.async {
+                    if var pane = WorkspaceStore.shared.state.panes[paneID], pane.agentCLI != .none {
+                        pane.agentState = .waitingForInput
+                        WorkspaceStore.shared.state.panes[paneID] = pane
+                    }
+                }
+            }
+            return true
+
+        case GHOSTTY_ACTION_DESKTOP_NOTIFICATION:
+            let title = action.action.desktop_notification.title.map { String(cString: $0) } ?? "Arcty"
+            let body = action.action.desktop_notification.body.map { String(cString: $0) } ?? ""
+            DispatchQueue.main.async {
+                Self.postUserNotification(title: title, body: body)
+            }
+            return true
+
+        case GHOSTTY_ACTION_MOUSE_SHAPE:
+            let shape = action.action.mouse_shape
+            DispatchQueue.main.async {
+                switch shape {
+                case GHOSTTY_MOUSE_SHAPE_POINTER:
+                    NSCursor.pointingHand.set()
+                case GHOSTTY_MOUSE_SHAPE_TEXT:
+                    NSCursor.iBeam.set()
+                case GHOSTTY_MOUSE_SHAPE_GRAB:
+                    NSCursor.openHand.set()
+                case GHOSTTY_MOUSE_SHAPE_GRABBING:
+                    NSCursor.closedHand.set()
+                case GHOSTTY_MOUSE_SHAPE_CROSSHAIR:
+                    NSCursor.crosshair.set()
+                default:
+                    NSCursor.arrow.set()
+                }
+            }
+            return true
+
+        case GHOSTTY_ACTION_MOUSE_OVER_LINK:
+            if let surfaceView {
+                let urlStr: String?
+                if let ptr = action.action.mouse_over_link.url, action.action.mouse_over_link.len > 0 {
+                    let data = Data(bytes: ptr, count: Int(action.action.mouse_over_link.len))
+                    urlStr = String(data: data, encoding: .utf8)
+                } else {
+                    urlStr = nil
+                }
+                DispatchQueue.main.async {
+                    surfaceView.hoveredLinkURL = urlStr
+                }
+            }
+            return true
+
+        case GHOSTTY_ACTION_OPEN_URL:
+            if let urlPtr = action.action.open_url.url {
+                let data = Data(bytes: urlPtr, count: Int(action.action.open_url.len))
+                if let urlStr = String(data: data, encoding: .utf8) {
+                    let paneID = surfaceView?.paneID
+                    DispatchQueue.main.async {
+                        let cwd = paneID.flatMap { WorkspaceStore.shared.state.panes[$0]?.cwd }
+                        _ = Self.openLinkOrLocalPath(urlStr, fallbackCwd: cwd)
+                    }
+                }
+            }
+            return true
+
+        case GHOSTTY_ACTION_NEW_SPLIT:
+            let axis: SplitAxis = (action.action.new_split == GHOSTTY_SPLIT_DIRECTION_DOWN || action.action.new_split == GHOSTTY_SPLIT_DIRECTION_UP)
+                ? .vertical : .horizontal
+            if let paneID = surfaceView?.paneID {
+                DispatchQueue.main.async {
+                    GhosttyRuntime.shared.onSurfaceRequestedSplit?(paneID, axis)
+                }
+                return true
+            }
+            return false
+
+        case GHOSTTY_ACTION_NEW_TAB:
+            DispatchQueue.main.async {
+                GhosttyRuntime.shared.onSurfaceRequestedNewTab?()
+            }
+            return true
+
+        default:
+            return false
+        }
+    }
+
+    nonisolated static func handleReadClipboard(
+        userdata: UnsafeMutableRawPointer?,
+        location: ghostty_clipboard_e,
+        state: UnsafeMutableRawPointer?,
+        mimes: UnsafePointer<UnsafePointer<CChar>?>?,
+        mimesLen: Int,
+        list: Bool
+    ) -> ghostty_clipboard_read_result_e {
+        guard let userdata else { return GHOSTTY_CLIPBOARD_READ_UNSUPPORTED }
+        let view = Unmanaged<TerminalSurfaceView>.fromOpaque(userdata).takeUnretainedValue()
+        guard let surface = view.surface else { return GHOSTTY_CLIPBOARD_READ_UNSUPPORTED }
+
+        let pb = NSPasteboard.general
+        guard let str = pb.string(forType: .string) else {
+            return GHOSTTY_CLIPBOARD_READ_UNAVAILABLE
+        }
+
+        let mimeCStr = strdup("text/plain")
+        let dataBytes = Array(str.utf8)
+        defer { free(mimeCStr) }
+
+        dataBytes.withUnsafeBufferPointer { buf in
+            var content = ghostty_clipboard_content_s(
+                mime: mimeCStr,
+                data: buf.baseAddress.map { UnsafeRawPointer($0).assumingMemoryBound(to: CChar.self) },
+                len: buf.count
+            )
+            withUnsafePointer(to: &content) { contentPtr in
+                var complete = ghostty_clipboard_complete_s(
+                    contents: contentPtr,
+                    contents_len: 1,
+                    available: nil,
+                    available_len: 0,
+                    confirmed: true,
+                    remember: true
+                )
+                ghostty_surface_complete_clipboard_request(surface, &complete, state)
+            }
+        }
+        return GHOSTTY_CLIPBOARD_READ_STARTED
+    }
+
+    nonisolated static func handleWriteClipboard(
+        contents: UnsafePointer<ghostty_clipboard_content_s>?,
+        len: Int
+    ) {
+        guard let contents, len > 0 else { return }
+        for i in 0..<len {
+            let entry = contents[i]
+            let mime = entry.mime.map { String(cString: $0) } ?? ""
+            if mime.hasPrefix("text/"), let ptr = entry.data, entry.len > 0 {
+                let data = Data(bytes: ptr, count: entry.len)
+                if let str = String(data: data, encoding: .utf8) {
+                    DispatchQueue.main.async {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(str, forType: .string)
+                    }
+                    return
+                }
+            }
+        }
+    }
+
+    @MainActor
+    @discardableResult
+    public static func openLinkOrLocalPath(_ raw: String, fallbackCwd: String? = nil) -> Bool {
+        let trimmed = raw
+            .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "()[]<>\"'`,;")))
+        guard !trimmed.isEmpty else { return false }
+
+        if let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(),
+           (scheme == "http" || scheme == "https") {
+            NSWorkspace.shared.open(url)
+            return true
+        }
+
+        // Support file://, OpenAI Codex's sandbox:/..., @path, and raw absolute/relative paths
+        var candidatePath = trimmed
+        if candidatePath.hasPrefix("@") {
+            candidatePath.removeFirst()
+        }
+        if candidatePath.hasPrefix("file://") {
+            candidatePath = URL(string: candidatePath)?.path ?? String(candidatePath.dropFirst("file://".count))
+        } else if candidatePath.hasPrefix("sandbox://") {
+            candidatePath = "/" + String(candidatePath.dropFirst("sandbox://".count))
+        } else if candidatePath.hasPrefix("sandbox:") {
+            candidatePath = String(candidatePath.dropFirst("sandbox:".count))
+        }
+        // Strip optional #L10-20 or :line or :line:col suffix
+        if let hashLine = candidatePath.range(of: #"#L\d+(?:-L?\d+)?$"#, options: .regularExpression) {
+            candidatePath.removeSubrange(hashLine)
+        }
+        if let lineSuffix = candidatePath.range(of: #":\d+(?::\d+)?$"#, options: .regularExpression) {
+            candidatePath.removeSubrange(lineSuffix)
+        }
+        candidatePath = (candidatePath as NSString).expandingTildeInPath
+
+        if !candidatePath.hasPrefix("/") {
+            let base = fallbackCwd ?? WorkspaceStore.shared.focusedTerminalPane()?.cwd ?? FileManager.default.homeDirectoryForCurrentUser.path
+            candidatePath = URL(fileURLWithPath: base).appendingPathComponent(candidatePath).standardizedFileURL.path
+        }
+
+        var isDir: ObjCBool = false
+        if FileManager.default.fileExists(atPath: candidatePath, isDirectory: &isDir) {
+            let fileURL = URL(fileURLWithPath: candidatePath)
+            if isDir.boolValue {
+                NSWorkspace.shared.open(fileURL)
+            } else {
+                WorkspaceStore.shared.openFileInPreview(fileURL)
+                GhosttyRuntime.shared.onOpenLocalFile?(fileURL, nil)
+            }
+            return true
+        }
+        return false
+    }
+
+    @MainActor
+    private static func postUserNotification(title: String, body: String) {
+        guard Bundle.main.bundlePath.hasSuffix(".app") else { return }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(req)
+    }
+}

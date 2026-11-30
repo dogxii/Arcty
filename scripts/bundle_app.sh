@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+APP_NAME="Arcty"
+BUILD_CONFIG="${1:-debug}"
+APP_BUNDLE="$ROOT_DIR/build/${APP_NAME}.app"
+
+cd "$ROOT_DIR"
+
+echo "==> Building Swift binary ($BUILD_CONFIG)..."
+TMPDIR=/tmp CLANG_MODULE_CACHE_PATH=/tmp/arcty-clang-cache SWIFTPM_MODULECACHE_OVERRIDE=/tmp/arcty-spm-cache swift build -c "$BUILD_CONFIG" --disable-sandbox
+BIN_PATH="$(TMPDIR=/tmp CLANG_MODULE_CACHE_PATH=/tmp/arcty-clang-cache SWIFTPM_MODULECACHE_OVERRIDE=/tmp/arcty-spm-cache swift build -c "$BUILD_CONFIG" --disable-sandbox --show-bin-path)/${APP_NAME}"
+
+echo "==> Assembling ${APP_BUNDLE}..."
+rm -rf "$APP_BUNDLE"
+mkdir -p "$APP_BUNDLE/Contents/MacOS"
+mkdir -p "$APP_BUNDLE/Contents/Helpers"
+mkdir -p "$APP_BUNDLE/Contents/Resources"
+
+cp "$BIN_PATH" "$APP_BUNDLE/Contents/MacOS/${APP_NAME}"
+
+if [ -d "$ROOT_DIR/.build-deps/ghostty-1.4.0/zig-out/share/ghostty" ]; then
+    cp -R "$ROOT_DIR/.build-deps/ghostty-1.4.0/zig-out/share/ghostty" "$APP_BUNDLE/Contents/Resources/ghostty"
+fi
+
+if command -v zmx >/dev/null 2>&1; then
+    cp "$(command -v zmx)" "$APP_BUNDLE/Contents/Helpers/zmx"
+    chmod +x "$APP_BUNDLE/Contents/Helpers/zmx"
+elif [ -x "/opt/homebrew/bin/zmx" ]; then
+    cp "/opt/homebrew/bin/zmx" "$APP_BUNDLE/Contents/Helpers/zmx"
+    chmod +x "$APP_BUNDLE/Contents/Helpers/zmx"
+fi
+
+cat > "$APP_BUNDLE/Contents/Info.plist" << 'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleExecutable</key>
+    <string>Arcty</string>
+    <key>CFBundleIdentifier</key>
+    <string>dev.arcty.terminal</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>Arcty</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.1.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSSupportsAutomaticGraphicsSwitching</key>
+    <true/>
+</dict>
+</plist>
+EOF
+
+echo "==> Ad-hoc code signing ${APP_BUNDLE}..."
+codesign --force --deep --sign - "$APP_BUNDLE"
+
+echo "==> Done! Launch with:"
+echo "    open \"$APP_BUNDLE\""

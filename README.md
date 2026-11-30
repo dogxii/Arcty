@@ -1,0 +1,45 @@
+# Arcty
+
+A lightweight, native macOS terminal workspace (`macOS 14.0+`) combining **Arc-style session organization**, **`opencode-rune`-inspired minimal review aesthetics**, **120Hz GPU rendering via `libghostty`**, and **undying background persistence via `zmx`**.
+
+## Highlights
+
+- **Browser-like Session Management**: Spaces, Pinned Tabs, drag-and-drop tab reordering, recursive binary Split Panes (`Cmd+D` / `Cmd+Shift+D`), Split **Blueprints** (save & 1-click launch multi-pane agent layouts), Omnibar (`Cmd+L`), and **`Cmd+Shift+T` Undying Tab Restore** (revives closed tabs with live running shells & AI CLIs intact).
+- **Zero-Bloat Tab Sleeping**: Automatically frees `GhosttyKit` Metal VRAM on inactive background tabs while embedded `zmx` (`libghostty-vt`) preserves live processes & scrollback in ~2 MB RAM.
+- **`opencode-rune` Style Review Inspector (`Cmd+\`)**:
+  - Live Git Diff viewer (`+add -del`) — click any line to inject `@file#L<n>` or **Shift+Click** a range to inject `@file#L<start>-<end>` directly into your active `codex` / `claude` / `agy` / `opencode` CLI.
+  - **`Cmd+Click` anything** in the terminal (OSC 8 links, `file://`, Codex `sandbox:/...`, `@path`, relative/absolute paths — even wrapped across 3–4 lines in narrow splits) to open files directly in the right Preview panel.
+  - Zero-WebView native Markdown (with GFM tables & Mermaid flowcharts), Fit/Zoom Image preview, PDFKit/QuickLook preview + `kqueue` hot-reload and automatic artifact discovery (`docs/`, `~/.claude/plans/`, `~/.gemini/antigravity-cli/brain/`).
+- **Multi-Agent CLI & Git Worktree Companion (`codex` / `claude` / `agy` / `opencode`)**:
+  - Real process-tree CLI detection, amber waiting-for-input rings, and desktop notifications.
+  - Native **Git Worktree** aggregation in the Sidebar & Omnibar — 1-click switch, split beside, create sibling worktree branches, and safely remove merged worktrees.
+  - Topbar `[● :port]` pills (left-click open in browser, right-click kill port process).
+  - **`Cmd+E` Native Multi-line Prompt Composer** (AppKit `NSTextView`, clean CJK IME & `Cmd+Enter` bracketed paste) + clipboard screenshot auto-save paste.
+
+## Keyboard Shortcuts
+
+| Shortcut | Action |
+| :--- | :--- |
+| `Cmd+T` / `Cmd+W` / `Cmd+Shift+T` | New Tab / Close Pane or Tab / Reopen Closed Tab (with live `zmx` process) |
+| `Cmd+D` / `Cmd+Shift+D` | Split Right / Split Down |
+| `Cmd+[` / `Cmd+]` | Cycle Split Pane Focus |
+| `Cmd+Shift+[` / `Cmd+Shift+]` / `Cmd+1..9` | Switch Tabs |
+| `Cmd+L` | Omnibar (Tabs, Paths, Blueprints, Git Worktrees) |
+| `Cmd+B` / `Cmd+\` | Toggle Left Sidebar / Toggle Right Review Inspector |
+| `Cmd+E` | Toggle Native Multi-line Prompt Composer |
+| `Cmd+Click` | Open URL in browser, directory in Finder, or file in Right Preview |
+
+## Build & Package
+
+```bash
+# Bundle & launch Release Arcty.app (~18 MB self-contained with libghostty + zmx)
+./scripts/bundle_app.sh release
+open build/Arcty.app
+
+# Build distributable DMG installer (build/Arcty-arm64.dmg)
+./scripts/package_dmg.sh
+```
+
+## License
+
+MIT
