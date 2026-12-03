@@ -52,7 +52,7 @@ sidebar shows. `RemoteScreen` = the VT text of the visible screen (SGR colors on
       (round trip, tamper, wrong key, replay).
 - [x] **M2 Mac server** — `RemoteServer` (listener, Bonjour, trusted devices, state push, screen
       polling, input); Settings › iPhone (toggle, QR, paired devices); dev test client.
-- [ ] **M3 iOS app** — XcodeGen project in `iOS/`; pair (scan / paste / demo), Mac list with
+- [x] **M3 iOS app** (camera scanning still to be tried on a real iPhone) — XcodeGen project in `iOS/`; pair (scan / paste / demo), Mac list with
       Bonjour discovery and reconnect; agent list ("Needs you" first, by space); pane view with
       ANSI screen, detected choices (`1. Yes`, `Allow once`…), key bar (Esc ⇥ ↑ ↓ ^C ⏎),
       composer; demo mode for App Review.
@@ -61,6 +61,16 @@ sidebar shows. `RemoteScreen` = the VT text of the visible screen (SGR colors on
       decrypted by a Notification Service Extension, so the relay sees nothing.
 - [ ] **M5 Release** — icon, screenshots, privacy policy ("no data collected"), review notes,
       TestFlight → App Store.
+
+## iOS app
+
+```
+cd iOS && xcodegen          # writes ArctyRemote.xcodeproj (not committed)
+open ArctyRemote.xcodeproj  # set your team in Signing to run on a device
+```
+
+Simulator hooks (DEBUG builds, pass with `SIMCTL_CHILD_` prefix to `xcrun simctl launch`):
+`ARCTY_DEMO=1`, `ARCTY_PAIR_LINK=<arcty://pair…>`, `ARCTY_OPEN_PANE=<paneID>`, `ARCTY_DEBUG_PICK=<n>`.
 
 ## Testing without a phone
 
@@ -82,3 +92,5 @@ The dev profile listens on 47822, the everyday app on 47821.
 - Agent logos in an App Store app (third-party trademarks, guideline 5.2): ship them, or use
   neutral tiles + names on iOS.
 - M4 relay hosting.
+- Export compliance answer in App Store Connect: the app implements its own encrypted protocol
+  (Noise on CryptoKit), so `ITSAppUsesNonExemptEncryption` is left unset until decided.

@@ -1,5 +1,7 @@
 // Renders the Arcty app icon with CoreGraphics: an arch (the "Arc") over a terminal cursor (the "tty").
-//   swift scripts/icon/make_icon.swift <concept a|b|c> <out.png> [size]
+//   swift scripts/icon/make_icon.swift <concept a|b|c> <out.png> [size] [ios]
+// "ios" renders the iPhone app's icon: full bleed, opaque (iOS applies its own mask), glyph scaled
+// to keep the same proportions.
 // Concept "a" is the shipped icon; "b" (">_" in an arc) and "c" (cursor under an arc) are the
 // alternatives that were considered. Regenerate Resources/AppIcon.icns with scripts/icon/build_icns.sh.
 // The icon follows the macOS grid: an 824 pt squircle centered on a 1024 pt canvas.
@@ -10,6 +12,7 @@ let args = CommandLine.arguments
 let concept = args.count > 1 ? args[1] : "a"
 let out = args.count > 2 ? args[2] : "icon.png"
 let size = args.count > 3 ? Int(args[3]) ?? 1024 : 1024
+let ios = args.count > 4 && args[4] == "ios"
 
 let s = CGFloat(size) / 1024
 let space = CGColorSpace(name: CGColorSpace.sRGB)!
@@ -22,28 +25,40 @@ func rgb(_ hex: UInt32, _ a: CGFloat = 1) -> CGColor {
             blue: CGFloat(hex & 0xFF) / 255, alpha: a)
 }
 
-// Squircle body with the standard macOS drop shadow.
-let body = CGRect(x: 100, y: 100, width: 824, height: 824)
-let squircle = CGPath(roundedRect: body, cornerWidth: 185, cornerHeight: 185, transform: nil)
-ctx.saveGState()
-ctx.setShadow(offset: CGSize(width: 0, height: -10), blur: 28, color: rgb(0x000000, 0.35))
-ctx.addPath(squircle)
-ctx.setFillColor(rgb(0x141417))
-ctx.fillPath()
-ctx.restoreGState()
+if ios {
+    let full = CGRect(x: 0, y: 0, width: 1024, height: 1024)
+    let light = CGGradient(colorsSpace: space, colors: [rgb(0x232329), rgb(0x141417)] as CFArray, locations: [0, 1])!
+    ctx.addRect(full)
+    ctx.clip()
+    ctx.drawLinearGradient(light, start: CGPoint(x: 512, y: 1024), end: CGPoint(x: 512, y: 400), options: [.drawsAfterEndLocation])
+    // Same glyph-to-tile ratio as the macOS squircle (824 pt).
+    ctx.translateBy(x: 512, y: 512)
+    ctx.scaleBy(x: 1024 / 824, y: 1024 / 824)
+    ctx.translateBy(x: -512, y: -512)
+} else {
+    // Squircle body with the standard macOS drop shadow.
+    let body = CGRect(x: 100, y: 100, width: 824, height: 824)
+    let squircle = CGPath(roundedRect: body, cornerWidth: 185, cornerHeight: 185, transform: nil)
+    ctx.saveGState()
+    ctx.setShadow(offset: CGSize(width: 0, height: -10), blur: 28, color: rgb(0x000000, 0.35))
+    ctx.addPath(squircle)
+    ctx.setFillColor(rgb(0x141417))
+    ctx.fillPath()
+    ctx.restoreGState()
 
-// Quiet top light: one gray step, no color gradient.
-ctx.saveGState()
-ctx.addPath(squircle)
-ctx.clip()
-let light = CGGradient(colorsSpace: space, colors: [rgb(0x232329), rgb(0x141417)] as CFArray, locations: [0, 1])!
-ctx.drawLinearGradient(light, start: CGPoint(x: 512, y: 924), end: CGPoint(x: 512, y: 420), options: [])
-// Hairline contact ring.
-ctx.addPath(CGPath(roundedRect: body.insetBy(dx: 1.5, dy: 1.5), cornerWidth: 184, cornerHeight: 184, transform: nil))
-ctx.setStrokeColor(rgb(0xFFFFFF, 0.08))
-ctx.setLineWidth(3)
-ctx.strokePath()
-ctx.restoreGState()
+    // Quiet top light: one gray step, no color gradient.
+    ctx.saveGState()
+    ctx.addPath(squircle)
+    ctx.clip()
+    let light = CGGradient(colorsSpace: space, colors: [rgb(0x232329), rgb(0x141417)] as CFArray, locations: [0, 1])!
+    ctx.drawLinearGradient(light, start: CGPoint(x: 512, y: 924), end: CGPoint(x: 512, y: 420), options: [])
+    // Hairline contact ring.
+    ctx.addPath(CGPath(roundedRect: body.insetBy(dx: 1.5, dy: 1.5), cornerWidth: 184, cornerHeight: 184, transform: nil))
+    ctx.setStrokeColor(rgb(0xFFFFFF, 0.08))
+    ctx.setLineWidth(3)
+    ctx.strokePath()
+    ctx.restoreGState()
+}
 
 let blue = rgb(0x2B8FFF)
 let white = rgb(0xF0F0F2)

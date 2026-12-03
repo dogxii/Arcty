@@ -1,0 +1,310 @@
+import ArctyRemoteKit
+import Foundation
+import Network
+import SwiftUI
+
+/// The live link to one Mac: connects (Bonjour first, then the addresses from the QR code),
+/// keeps the state the Mac pushes, streams the screen of the pane on display, sends input.
+@MainActor
+final class MacConnection: ObservableObject, Identifiable {
+    enum Status: Equatable {
+        case offline
+        case connecting
+        case connected
+        /// The Mac no longer knows this phone (removed in Settings › iPhone).
+        case unpaired
+        case unreachable(String)
+    }
+
+    @Published private(set) var status: Status = .offline
+    @Published private(set) var state: RemoteState?
+    @Published private(set) var screens: [String: RemoteScreen] = [:]
+    @Published private(set) var macName: String
+    /// Last error message from the Mac ("That pane is gone.").
+    @Published var notice: String?
+
+    let mac: PairedMac
+    nonisolated var id: String { mac.id }
+    var isDemo: Bool { demoEngine != nil }
+
+    private var channel: SecureChannel?
+    private var watched: String?
+    private var wanted = false
+    private var retryTask: Task<Void, Never>?
+    private var pingTask: Task<Void, Never>?
+    private var failures = 0
+    private var demoEngine: DemoEngine?
+
+    init(mac: PairedMac) {
+        self.mac = mac
+        macName = mac.name
+    }
+
+    static func demo() -> MacConnection {
+        let connection = MacConnection(mac: PairedMac(id: "demo", name: "Demo Mac", key: Data(), hosts: [], port: 0, pairedAt: Date()))
+        connection.demoEngine = DemoEngine { [weak connection] message in connection?.handle(message) }
+        return connection
+    }
+
+    // MARK: - Lifecycle
+
+    /// Wants to be connected (app in front, this Mac on screen). Reconnects on its own.
+    func activate() {
+        wanted = true
+        if let demoEngine {
+            status = .connected
+            demoEngine.start()
+            return
+        }
+        guard channel == nil, status != .connecting else { return }
+        status = .connecting // synchronously, so a second activate() in the same turn is a no-op
+        Task { try? await connect() }
+    }
+
+    func deactivate() {
+        wanted = false
+        retryTask?.cancel()
+        pingTask?.cancel()
+        demoEngine?.stop()
+        channel?.close()
+        channel = nil
+        if status != .unpaired { status = .offline }
+    }
+
+    /// Connects now. With `pairingCode`, this is the first connection (pairing).
+    func connect(pairingCode: String? = nil) async throws {
+        retryTask?.cancel()
+        status = .connecting
+        let hello = ClientHello(deviceName: Self.deviceName, appVersion: Self.appVersion, pairingCode: pairingCode)
+        do {
+            let (channel, server) = try await Self.race(mac: mac, hello: hello)
+            guard wanted || pairingCode != nil, self.channel == nil else {
+                channel.close()
+                if self.channel == nil { status = .offline }
+                return
+            }
+            attach(channel)
+            macName = server.macName
+            if server.macName != mac.name {
+                var updated = mac
+                updated.name = server.macName
+                MacLibrary.shared.update(updated)
+            }
+            failures = 0
+            status = .connected
+        } catch SecureChannel.Failure.rejected {
+            status = .unpaired
+            throw SecureChannel.Failure.rejected
+        } catch {
+            status = .unreachable(Self.describe(error))
+            scheduleRetry()
+            throw error
+        }
+    }
+
+    private func attach(_ channel: SecureChannel) {
+        self.channel = channel
+        channel.start(onMessage: { [weak self] data in
+            guard let message = try? RemoteCoding.decode(ServerMessage.self, from: data) else { return }
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.handle(message) } }
+        }, onClose: { [weak self] _ in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.closed(channel) } }
+        })
+        if let watched { channel.send(ClientMessage.watch(paneID: watched)) }
+        pingTask?.cancel()
+        pingTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(20))
+                self?.channel?.send(ClientMessage.ping)
+            }
+        }
+    }
+
+    private func closed(_ old: SecureChannel) {
+        guard channel === old else { return }
+        channel = nil
+        pingTask?.cancel()
+        guard wanted else { status = .offline; return }
+        status = .unreachable("Connection lost")
+        scheduleRetry(immediately: true)
+    }
+
+    private func scheduleRetry(immediately: Bool = false) {
+        guard wanted, status != .unpaired else { return }
+        failures += 1
+        let delay = immediately ? 0.5 : min(15, pow(2, Double(min(failures, 4))))
+        retryTask?.cancel()
+        retryTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self, self.wanted, self.channel == nil else { return }
+            try? await self.connect()
+        }
+    }
+
+    // MARK: - Messages
+
+    private func handle(_ message: ServerMessage) {
+        switch message {
+        case .state(let state):
+            self.state = state
+            // Drop screens of panes that closed.
+            let alive = Set(state.panes.map(\.id))
+            screens = screens.filter { alive.contains($0.key) }
+        case .screen(let screen):
+            screens[screen.paneID] = screen
+        case .error(let text):
+            notice = text
+        case .pong:
+            break
+        }
+    }
+
+    /// Stream this pane's screen while it is on display (nil: stop).
+    func watch(_ paneID: String?) {
+        guard watched != paneID else { return }
+        watched = paneID
+        if let demoEngine {
+            demoEngine.watch(paneID)
+        } else {
+            channel?.send(ClientMessage.watch(paneID: paneID))
+        }
+    }
+
+    func send(_ text: String, submit: Bool, to paneID: String) {
+        if let demoEngine {
+            demoEngine.input(text + (submit ? "\r" : ""), paneID: paneID)
+            return
+        }
+        guard let channel else { return }
+        if !text.isEmpty { channel.send(ClientMessage.input(paneID: paneID, text: text)) }
+        if submit { channel.send(ClientMessage.key(paneID: paneID, key: .enter)) }
+    }
+
+    func press(_ key: RemoteKey, in paneID: String) {
+        if let demoEngine {
+            demoEngine.input(key.bytes, paneID: paneID)
+            return
+        }
+        channel?.send(ClientMessage.key(paneID: paneID, key: key))
+    }
+
+    // MARK: - Connecting
+
+    /// Tries Bonjour and every known address at once; the first Mac that answers wins.
+    private static func race(mac: PairedMac, hello: ClientHello) async throws -> (SecureChannel, ServerHello) {
+        let identity = PhoneIdentity.key
+        let port = NWEndpoint.Port(rawValue: mac.port) ?? NWEndpoint.Port(rawValue: RemoteProtocol.defaultPort)!
+        var endpoints: [@Sendable () async -> NWEndpoint?] = [{ await BonjourFinder.find(macID: mac.id, timeout: 3) }]
+        for host in mac.hosts {
+            endpoints.append { .hostPort(host: NWEndpoint.Host(host), port: port) }
+        }
+
+        return try await withCheckedThrowingContinuation { continuation in
+            let race = Race(attempts: endpoints.count, continuation: continuation)
+            for endpoint in endpoints {
+                Task.detached {
+                    guard let target = await endpoint() else { return race.miss() }
+                    do {
+                        race.win(try await SecureChannel.connect(to: target, identity: identity, macKey: mac.key, hello: hello, timeout: 6))
+                    } catch {
+                        race.fail(error)
+                    }
+                }
+            }
+        }
+    }
+
+    static func describe(_ error: Error) -> String {
+        switch error {
+        case SecureChannel.Failure.timedOut: return "Mac didn't answer"
+        case SecureChannel.Failure.unreachable: return "Can't reach your Mac"
+        case SecureChannel.Failure.incompatible: return "Update Arcty or Arcty Remote"
+        case SecureChannel.Failure.rejected: return "This iPhone isn't paired anymore"
+        default: return "Can't reach your Mac"
+        }
+    }
+
+    static var deviceName: String { UIDevice.current.name }
+    static var appVersion: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0" }
+}
+
+/// First connection to succeed resumes the caller; later winners are closed. If none succeeds,
+/// "rejected" beats other errors (the Mac is there but won't take this phone).
+private final class Race: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pending: Int
+    private var continuation: CheckedContinuation<(SecureChannel, ServerHello), Error>?
+    private var rejected = false
+    private var firstError: Error?
+
+    init(attempts: Int, continuation: CheckedContinuation<(SecureChannel, ServerHello), Error>) {
+        pending = attempts
+        self.continuation = continuation
+    }
+
+    func win(_ pair: (SecureChannel, ServerHello)) {
+        lock.lock()
+        let c = continuation
+        continuation = nil
+        pending -= 1
+        lock.unlock()
+        if let c { c.resume(returning: pair) } else { pair.0.close() }
+    }
+
+    func fail(_ error: Error) {
+        lock.lock()
+        if case SecureChannel.Failure.rejected = error { rejected = true }
+        firstError = firstError ?? error
+        lock.unlock()
+        miss()
+    }
+
+    func miss() {
+        lock.lock()
+        pending -= 1
+        guard pending == 0, let c = continuation else { lock.unlock(); return }
+        continuation = nil
+        let error: Error = rejected ? SecureChannel.Failure.rejected : (firstError ?? SecureChannel.Failure.unreachable("Mac not found"))
+        lock.unlock()
+        c.resume(throwing: error)
+    }
+}
+
+/// Finds a Mac on the local network by the ID in its Bonjour TXT record.
+enum BonjourFinder {
+    static func find(macID: String, timeout: TimeInterval) async -> NWEndpoint? {
+        let browser = NWBrowser(for: .bonjourWithTXTRecord(type: RemoteProtocol.bonjourType, domain: nil), using: .tcp)
+        let once = OnceFlag()
+        return await withCheckedContinuation { continuation in
+            @Sendable func finish(_ endpoint: NWEndpoint?) {
+                guard once.claim() else { return }
+                browser.cancel()
+                continuation.resume(returning: endpoint)
+            }
+            browser.browseResultsChangedHandler = { results, _ in
+                for result in results {
+                    if case .bonjour(let txt) = result.metadata, txt["id"] == macID {
+                        return finish(result.endpoint)
+                    }
+                }
+            }
+            browser.stateUpdateHandler = { state in
+                if case .failed = state { finish(nil) }
+            }
+            browser.start(queue: .global(qos: .userInitiated))
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { finish(nil) }
+        }
+    }
+}
+
+final class OnceFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done = false
+    func claim() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if done { return false }
+        done = true
+        return true
+    }
+}
