@@ -165,8 +165,10 @@ public struct SidebarView: View {
                         draggableTabRow(tab, palette: p)
                     }
 
-                    // Git Worktrees Section (auto-discovered for active repo)
-                    if let repoRoot = worktreeRepoRoot, !worktrees.isEmpty {
+                    // Git Worktrees Section (auto-discovered for active repo). A repo with only its
+                    // main checkout would just repeat the current tab, so the section appears once a
+                    // second worktree exists; new ones are created from the Sessions menu / Omnibar.
+                    if let repoRoot = worktreeRepoRoot, worktrees.count > 1 {
                         Spacer().frame(height: 12)
                         HStack(spacing: 4) {
                             Button {
@@ -176,33 +178,31 @@ public struct SidebarView: View {
                                     Image(systemName: worktreesExpanded ? "chevron.down" : "chevron.right")
                                         .font(.system(size: 8.5, weight: .semibold))
                                         .foregroundColor(p.textMuted.swiftUIColor)
-                                    Text("WORKTREES (\(worktrees.count))")
+                                    Text(verbatim: "WORKTREES \(worktrees.count)")
                                         .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                                         .tracking(0.6)
                                         .foregroundColor(p.textMuted.swiftUIColor)
+                                        .lineLimit(1)
+                                        .fixedSize()
                                 }
+                                .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
 
-                            Spacer()
+                            Spacer(minLength: 4)
 
                             Button {
                                 onCreateWorktree(repoRoot)
                             } label: {
-                                HStack(spacing: 2) {
-                                    Image(systemName: "plus")
-                                        .font(.system(size: 9, weight: .semibold))
-                                    Text("WT")
-                                        .font(.system(size: 9.5, design: .monospaced))
-                                }
-                                .foregroundColor(p.textSecondary.swiftUIColor)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1.5)
-                                .background(p.surfaceHover.swiftUIColor.opacity(0.6))
-                                .cornerRadius(4)
+                                Image(systemName: "plus")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundColor(p.textSecondary.swiftUIColor)
+                                    .frame(width: 20, height: 18)
+                                    .background(p.surfaceHover.swiftUIColor.opacity(0.6))
+                                    .cornerRadius(4)
                             }
                             .buttonStyle(.plain)
-                            .help("Create Git Worktree Branch")
+                            .help("New Git Worktree…")
                         }
                         .padding(.horizontal, 6)
                         .padding(.vertical, 4)
@@ -224,7 +224,7 @@ public struct SidebarView: View {
                                 Image(systemName: blueprintsExpanded ? "chevron.down" : "chevron.right")
                                     .font(.system(size: 8.5, weight: .semibold))
                                     .foregroundColor(p.textMuted.swiftUIColor)
-                                Text("BLUEPRINTS (\(store.blueprints.count))")
+                                Text(verbatim: "BLUEPRINTS \(store.blueprints.count)")
                                     .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                                     .tracking(0.6)
                                     .foregroundColor(p.textMuted.swiftUIColor)
@@ -281,9 +281,6 @@ public struct SidebarView: View {
                     }
                 }
                 Spacer()
-                Text("⌘T")
-                    .font(.system(size: 9.5, design: .monospaced))
-                    .foregroundColor(p.textMuted.swiftUIColor)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
@@ -348,23 +345,14 @@ public struct SidebarView: View {
                         .font(.system(size: 11, weight: isOpen ? .medium : .regular, design: .monospaced))
                         .foregroundColor(isOpen ? p.textPrimary.swiftUIColor : p.textSecondary.swiftUIColor)
                         .lineLimit(1)
-                    Text(URL(fileURLWithPath: wt.path).lastPathComponent)
+                        .truncationMode(.middle)
+                    Text(wt.isMain ? "\(Self.lastComponent(wt.path)) · main checkout" : Self.lastComponent(wt.path))
                         .font(.system(size: 9.5, design: .monospaced))
                         .foregroundColor(p.textMuted.swiftUIColor)
                         .lineLimit(1)
+                        .truncationMode(.middle)
                 }
-                Spacer(minLength: 4)
-                if wt.isMain {
-                    Text("main")
-                        .font(.system(size: 8.5, design: .monospaced))
-                        .foregroundColor(p.textMuted.swiftUIColor)
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 1)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 3)
-                                .stroke(p.hairlineBorder.swiftUIColor, lineWidth: 1)
-                        )
-                }
+                Spacer(minLength: 0)
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
@@ -422,6 +410,10 @@ public struct SidebarView: View {
                 store.deleteBlueprint(id: bp.id)
             }
         }
+    }
+
+    private static func lastComponent(_ path: String) -> String {
+        (path as NSString).lastPathComponent
     }
 
     private func isWorktreeOpenInSpace(_ path: String) -> Bool {

@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Commands the Omnibar can run; executed by MainWindowController.
 public enum OmnibarCommand: String, CaseIterable, Identifiable, Sendable {
-    case newTab, newSpace, splitRight, splitDown, closePane, reopenClosedTab, renameTab
+    case newTab, newSpace, newWorktree, splitRight, splitDown, closePane, reopenClosedTab, renameTab
     case saveBlueprint, toggleSidebar, toggleInspector, toggleComposer
     case biggerText, smallerText, resetText, openConfig, reloadConfig
 
@@ -12,6 +12,7 @@ public enum OmnibarCommand: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .newTab: return "New Tab"
         case .newSpace: return "New Space from Folder…"
+        case .newWorktree: return "New Git Worktree…"
         case .splitRight: return "Split Right"
         case .splitDown: return "Split Down"
         case .closePane: return "Close Pane / Tab"
@@ -33,6 +34,7 @@ public enum OmnibarCommand: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .newTab: return "plus.square"
         case .newSpace: return "folder.badge.plus"
+        case .newWorktree: return "arrow.triangle.branch"
         case .splitRight: return "rectangle.split.2x1"
         case .splitDown: return "rectangle.split.1x2"
         case .closePane: return "xmark.square"
@@ -67,6 +69,7 @@ public enum OmnibarCommand: String, CaseIterable, Identifiable, Sendable {
         case .resetText: return "⌘0"
         case .openConfig: return "⌘,"
         case .reloadConfig: return "⇧⌘,"
+        case .newWorktree: return "⌥⌘N"
         case .saveBlueprint: return nil
         }
     }
@@ -76,6 +79,7 @@ public enum OmnibarCommand: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .newTab: return "terminal shell open"
         case .newSpace: return "project workspace folder"
+        case .newWorktree: return "git branch checkout parallel agent"
         case .splitRight, .splitDown: return "pane split vertical horizontal"
         case .closePane: return "kill exit quit"
         case .reopenClosedTab: return "undo restore trash"

@@ -489,6 +489,28 @@ public final class MainWindowController: NSWindowController {
         promptCreateSpace()
     }
 
+    /// Creates a worktree for the repository of the focused pane (or the space's root folder).
+    @objc public func newWorktree(_ sender: Any? = nil) {
+        let space = store.state.spaces.first(where: { $0.id == store.state.activeSpaceID })
+        let candidates = [store.focusedTerminalPane()?.cwd, space?.rootDirectory].compactMap { $0 }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let root = candidates.lazy.compactMap { GitWorktreeService.repoRoot(for: $0) }.first
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, let window = self.window else { return }
+                    if let root {
+                        self.promptCreateWorktree(repoRoot: root)
+                    } else {
+                        let alert = NSAlert()
+                        alert.messageText = "Not a Git Repository"
+                        alert.informativeText = "cd into a Git repository in the focused pane, then try again."
+                        alert.beginSheetModal(for: window)
+                    }
+                }
+            }
+        }
+    }
+
     @objc public func renameActiveTab(_ sender: Any? = nil) {
         guard let tabID = store.state.activeTabID else { return }
         promptRenameTab(tabID)
@@ -676,6 +698,7 @@ public final class MainWindowController: NSWindowController {
         switch command {
         case .newTab: newTab()
         case .newSpace: promptCreateSpace()
+        case .newWorktree: newWorktree()
         case .splitRight: splitHorizontal()
         case .splitDown: splitVertical()
         case .closePane: closeActiveTab()

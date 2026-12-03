@@ -150,6 +150,7 @@ enum MainMenuBuilder {
         var sessionItems: [NSMenuItem] = [
             item("New Tab", #selector(MWC.newTab(_:)), "t", target: c),
             item("New Space from Folder…", #selector(MWC.newSpace(_:)), "n", [.command, .shift], target: c),
+            item("New Git Worktree…", #selector(MWC.newWorktree(_:)), "n", [.command, .option], target: c),
             .separator(),
             item("Rename Tab…", #selector(MWC.renameActiveTab(_:)), "r", [.command, .shift], target: c),
             item("Close", #selector(MWC.closeActiveTab(_:)), "w", target: c),
