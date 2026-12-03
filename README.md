@@ -45,7 +45,27 @@ xattr -cr /Applications/Arcty.app
 
 ## Build & Package
 
+Requirements: Apple Silicon Mac, macOS 14+, full Xcode 26 (with the Metal Toolchain component), and [Homebrew](https://brew.sh).
+
+`GhosttyKit.xcframework` and `zmx` are not checked into git. Bootstrap them once after cloning:
+
 ```bash
+# Installs zig + zmx via Homebrew if missing, downloads Ghostty 1.4.0 (SHA-256 verified),
+# and builds Frameworks/GhosttyKit.xcframework (ReleaseFast)
+./scripts/bootstrap.sh
+
+# Troubleshooting:
+#   'metal' not found       -> xcodebuild -downloadComponent MetalToolchain   (the script prints the full fix)
+#   zig fetch fails (HTTP 400 / connection failed behind a local proxy) -> ./scripts/bootstrap.sh --no-proxy
+#   rebuild the framework   -> ./scripts/bootstrap.sh --force
+```
+
+Then build:
+
+```bash
+# Debug build
+swift build
+
 # Bundle & launch Release Arcty.app (~18 MB self-contained with libghostty + zmx)
 ./scripts/bundle_app.sh release
 open build/Arcty.app

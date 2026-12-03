@@ -8,6 +8,11 @@ APP_BUNDLE="$ROOT_DIR/build/${APP_NAME}.app"
 
 cd "$ROOT_DIR"
 
+if [ ! -d "$ROOT_DIR/Frameworks/GhosttyKit.xcframework" ]; then
+    echo "error: Frameworks/GhosttyKit.xcframework is missing. Run ./scripts/bootstrap.sh first." >&2
+    exit 1
+fi
+
 echo "==> Building Swift binary ($BUILD_CONFIG)..."
 TMPDIR=/tmp CLANG_MODULE_CACHE_PATH=/tmp/arcty-clang-cache SWIFTPM_MODULECACHE_OVERRIDE=/tmp/arcty-spm-cache swift build -c "$BUILD_CONFIG" --disable-sandbox
 BIN_PATH="$(TMPDIR=/tmp CLANG_MODULE_CACHE_PATH=/tmp/arcty-clang-cache SWIFTPM_MODULECACHE_OVERRIDE=/tmp/arcty-spm-cache swift build -c "$BUILD_CONFIG" --disable-sandbox --show-bin-path)/${APP_NAME}"
@@ -30,6 +35,8 @@ if command -v zmx >/dev/null 2>&1; then
 elif [ -x "/opt/homebrew/bin/zmx" ]; then
     cp "/opt/homebrew/bin/zmx" "$APP_BUNDLE/Contents/Helpers/zmx"
     chmod +x "$APP_BUNDLE/Contents/Helpers/zmx"
+else
+    echo "warning: zmx not found; Arcty.app will have no session persistence. Run ./scripts/bootstrap.sh." >&2
 fi
 
 cat > "$APP_BUNDLE/Contents/Info.plist" << 'EOF'
