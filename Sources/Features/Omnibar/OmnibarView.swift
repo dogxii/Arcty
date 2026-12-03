@@ -110,6 +110,7 @@ public struct OmnibarView: View {
     @State private var query: String = ""
     @State private var worktrees: [GitWorktreeInfo] = []
     @State private var selectedIndex: Int = 0
+    @State private var appeared = false
     @State private var hoverEnabled = false
     @FocusState private var isFocused: Bool
 
@@ -173,7 +174,8 @@ public struct OmnibarView: View {
             // Every pane counts: typing "login" finds the Claude working on "Fix login bug".
             let panes = tab.rootNode.allTerminalPaneIDs.compactMap { store.state.panes[$0] }
             let topics = panes.compactMap(\.agentTopic)
-            let detail = topics.first.map { "\($0) · \(Self.tildify(cwd))" } ?? Self.tildify(cwd)
+            // What the agents are doing says more than a path; fall back to the folder.
+            let detail = topics.isEmpty ? Self.tildify(cwd) : topics.prefix(2).joined(separator: " · ")
             let spaceName = store.state.spaces.count > 1
                 ? store.state.spaces.first(where: { $0.id == tab.spaceID })?.name
                 : nil
@@ -299,12 +301,12 @@ public struct OmnibarView: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: query.hasPrefix(">") ? "command" : "magnifyingglass")
-                    .font(.system(size: 13))
-                    .foregroundColor(p.accent.swiftUIColor)
-                    .frame(width: 16)
-                TextField("Search tabs, folders, commands… (> for commands)", text: $query)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundColor(p.textMuted.swiftUIColor)
+                    .frame(width: 18)
+                TextField("Search tabs, agents, folders — or > for commands", text: $query)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 13.5))
+                    .font(DS.ui(15))
                     .foregroundColor(p.textPrimary.swiftUIColor)
                     .focused($isFocused)
                     .onSubmit {
@@ -322,23 +324,14 @@ public struct OmnibarView: View {
                         completePath(currentEntries, selection: clampedSelection)
                     }
                 Button(action: onDismiss) {
-                    Text("esc")
-                        .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                        .foregroundColor(p.textMuted.swiftUIColor)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 4)
-                                .stroke(p.hairlineBorder.swiftUIColor, lineWidth: 1)
-                        )
+                    KeyCap(text: "esc", palette: p)
                 }
                 .buttonStyle(.plain)
                 .keyboardShortcut(.cancelAction)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-
-            Rectangle().fill(p.hairlineBorder.swiftUIColor).frame(height: 1)
+            .padding(.horizontal, 16)
+            .padding(.top, 14)
+            .padding(.bottom, 10)
 
             ScrollViewReader { proxy in
                 ScrollView(showsIndicators: false) {
@@ -359,12 +352,13 @@ public struct OmnibarView: View {
 
                         if currentEntries.isEmpty {
                             Text(query.isEmpty ? "No open tabs" : "No matches for “\(query)”")
-                                .font(.system(size: 12))
+                                .font(DS.ui(13))
                                 .foregroundColor(p.textMuted.swiftUIColor)
                                 .padding(14)
                         }
                     }
-                    .padding(6)
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 4)
                 }
                 .frame(maxHeight: 340)
                 .onChange(of: clampedSelection) { _, newValue in
@@ -376,34 +370,35 @@ public struct OmnibarView: View {
                 if case .active = phase { hoverEnabled = true }
             }
 
-            Rectangle().fill(p.hairlineBorder.swiftUIColor).frame(height: 1)
-
-            HStack(spacing: 12) {
+            HStack(spacing: 14) {
                 hint("↑↓", "navigate", p)
                 hint("↵", "open", p)
                 if looksLikePath(query) { hint("⇥", "complete", p) }
                 hint(">", "commands", p)
                 Spacer()
-                Text(verbatim: "\(currentEntries.count)")
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundColor(p.textMuted.swiftUIColor)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 7)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 9)
+            .background(p.surfaceBase.swiftUIColor.opacity(p.isDark ? 0.35 : 0.5))
         }
-        .frame(width: 600)
-        .background(p.surfaceBase.swiftUIColor)
+        .frame(width: 620)
+        .background(p.surfaceRaised.swiftUIColor)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(p.hairlineBorder.swiftUIColor, lineWidth: 1)
+            // 0.5 px contact ring instead of a border (PawKit shadow-float).
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(Color.white.opacity(p.isDark ? 0.08 : 0), lineWidth: 0.5)
         )
-        .cornerRadius(10)
-        .shadow(color: .black.opacity(0.45), radius: 24, y: 10)
+        .shadow(color: .black.opacity(p.isDark ? 0.6 : 0.14), radius: 20, y: 14)
+        .scaleEffect(appeared ? 1 : 0.96)
+        .opacity(appeared ? 1 : 0)
+        .offset(y: appeared ? 0 : -4)
         .onChange(of: query) { _, _ in
             selectedIndex = 0
             hoverEnabled = false
         }
         .onAppear {
+            withAnimation(DS.ease) { appeared = true }
             isFocused = true
             selectedIndex = 0
             let cwd = store.focusedTerminalPane()?.cwd ?? FileManager.default.homeDirectoryForCurrentUser.path
@@ -424,12 +419,10 @@ public struct OmnibarView: View {
     }
 
     private func hint(_ key: String, _ label: String, _ p: ThemeEngine.Palette) -> some View {
-        HStack(spacing: 4) {
-            Text(key)
-                .font(.system(size: 10, weight: .medium, design: .monospaced))
-                .foregroundColor(p.textSecondary.swiftUIColor)
+        HStack(spacing: 5) {
+            KeyCap(text: key, palette: p)
             Text(label)
-                .font(.system(size: 10))
+                .font(DS.ui(11.5))
                 .foregroundColor(p.textMuted.swiftUIColor)
         }
     }
@@ -454,103 +447,103 @@ public struct OmnibarView: View {
         HStack(spacing: 9) {
             switch entry {
             case .openDirectory(let dir):
-                icon("folder", p.accent, p)
+                icon("folder", p.textSecondary, p)
                 Text((dir as NSString).lastPathComponent)
-                    .font(.system(size: 12.5, weight: .medium))
+                    .font(DS.ui(13.5, .medium))
                     .foregroundColor(p.textPrimary.swiftUIColor)
                 detailText(Self.tildify(dir), p)
                 Spacer(minLength: 8)
-                badge("open tab here", palette: p)
+                trailing("New tab here", p, show: isSelected)
 
             case .tab(let tab, let title, let detail, let spaceName, let isActive):
                 let pane = store.primaryPane(of: tab)
-                icon(pane?.agentCLI != AgentCLI.none ? "sparkle" : "terminal", isActive ? p.accent : p.textSecondary, p)
+                let activity = store.aggregateActivity(of: tab)
+                ZStack {
+                    icon(pane?.agentCLI != AgentCLI.none ? "sparkle" : "terminal", p.textSecondary, p)
+                    if activity == .waiting || activity == .finished || activity == .working {
+                        Circle()
+                            .fill(activity.dotColor(p))
+                            .frame(width: 7, height: 7)
+                            .offset(x: 7, y: -6)
+                    }
+                }
                 Text(title)
-                    .font(.system(size: 12.5, weight: isActive ? .semibold : .medium))
+                    .font(DS.ui(13.5, .medium))
                     .foregroundColor(p.textPrimary.swiftUIColor)
                     .lineLimit(1)
                 if detail != title {
                     detailText(detail, p)
                 }
                 Spacer(minLength: 8)
-                if pane?.agentState == .waitingForInput {
-                    badge("waiting", palette: p, color: p.amberWaiting)
-                }
-                if let agent = pane?.agentCLI, agent != .none {
-                    badge(agent.rawValue, palette: p, color: p.accent)
-                }
                 if let spaceName {
-                    badge(spaceName, palette: p)
+                    trailing(spaceName, p, show: true)
                 }
                 if isActive {
-                    badge("current", palette: p)
+                    trailing("Current", p, show: true)
                 }
 
             case .command(let cmd):
                 icon(cmd.symbol, p.textSecondary, p)
                 Text(cmd.title)
-                    .font(.system(size: 12.5, weight: .medium))
+                    .font(DS.ui(13.5, .medium))
                     .foregroundColor(p.textPrimary.swiftUIColor)
                 Spacer(minLength: 8)
                 if let shortcut = cmd.shortcut {
-                    Text(shortcut)
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundColor(p.textMuted.swiftUIColor)
+                    KeyCap(text: shortcut, palette: p)
                 }
 
             case .blueprint(let bp):
-                icon("square.split.2x2", p.accent, p)
+                icon("square.split.2x2", p.textSecondary, p)
                 Text(bp.name)
-                    .font(.system(size: 12.5, weight: .medium))
+                    .font(DS.ui(13.5, .medium))
                     .foregroundColor(p.textPrimary.swiftUIColor)
                     .lineLimit(1)
-                detailText("\(bp.root.paneCount) panes", p)
+                detailText("Blueprint · \(bp.root.paneCount) panes", p)
                 Spacer(minLength: 8)
-                badge("blueprint", palette: p)
 
             case .worktree(let wt):
-                icon("arrow.triangle.branch", p.accent, p)
+                icon("arrow.triangle.branch", p.textSecondary, p)
                 Text(wt.branch)
-                    .font(.system(size: 12.5, weight: .medium, design: .monospaced))
+                    .font(DS.ui(13.5, .medium))
                     .foregroundColor(p.textPrimary.swiftUIColor)
                     .lineLimit(1)
-                detailText((wt.path as NSString).lastPathComponent, p)
+                detailText("Worktree · \((wt.path as NSString).lastPathComponent)", p)
                 Spacer(minLength: 8)
-                badge("worktree", palette: p)
             }
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 7)
+        .frame(height: 36)
         .background(
-            RoundedRectangle(cornerRadius: 6)
-                .fill(isSelected ? p.surfaceSelected.swiftUIColor : Color.clear)
+            RoundedRectangle(cornerRadius: DS.radiusMedium, style: .continuous)
+                .fill(isSelected ? p.accentSoft.swiftUIColor : Color.clear)
         )
         .contentShape(Rectangle())
     }
 
+    @ViewBuilder
+    private func trailing(_ text: String, _ p: ThemeEngine.Palette, show: Bool) -> some View {
+        if show {
+            Text(text)
+                .font(DS.ui(12))
+                .foregroundColor(p.textMuted.swiftUIColor)
+                .lineLimit(1)
+        }
+    }
+
     private func icon(_ name: String, _ color: NSColor, _ p: ThemeEngine.Palette) -> some View {
         Image(systemName: name)
-            .font(.system(size: 11.5))
+            .font(.system(size: 13))
             .foregroundColor(color.swiftUIColor)
-            .frame(width: 16)
+            .frame(width: 20)
     }
 
     private func detailText(_ text: String, _ p: ThemeEngine.Palette) -> some View {
         Text(text)
-            .font(.system(size: 11, design: .monospaced))
+            .font(DS.ui(12))
             .foregroundColor(p.textMuted.swiftUIColor)
             .lineLimit(1)
-            .truncationMode(.head)
-    }
-
-    private func badge(_ text: String, palette p: ThemeEngine.Palette, color: NSColor? = nil) -> some View {
-        Text(text)
-            .font(.system(size: 9.5, weight: .medium))
-            .foregroundColor((color ?? p.textMuted).swiftUIColor)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 1.5)
-            .background((color ?? p.surfaceHover).swiftUIColor.opacity(color == nil ? 0.8 : 0.15))
-            .cornerRadius(4)
+            // Paths keep their tail (the interesting part); prose keeps its head.
+            .truncationMode(text.hasPrefix("/") || text.hasPrefix("~") ? .head : .tail)
     }
 
     private func executeSelected(_ currentEntries: [Entry]) {

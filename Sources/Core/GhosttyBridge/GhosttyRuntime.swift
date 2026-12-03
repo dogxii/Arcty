@@ -113,13 +113,10 @@ public final class GhosttyRuntime {
 
         _ = ghostty_init(0, nil)
 
-        guard let cfg = ghostty_config_new() else {
+        guard let cfg = Self.makeConfig() else {
             NSLog("[Arcty] ghostty_config_new failed")
             return
         }
-        ghostty_config_load_default_files(cfg)
-        ghostty_config_load_recursive_files(cfg)
-        ghostty_config_finalize(cfg)
         self.config = cfg
         ThemeEngine.shared.syncWithGhosttyConfig(cfg)
 
@@ -159,12 +156,36 @@ public final class GhosttyRuntime {
         }
     }
 
+    /// Arcty's defaults, loaded before the user's Ghostty config so any of them can be overridden.
+    /// Padding lives inside the surface (not as a margin around it) so background colors and
+    /// images reach the pane edges.
+    private static let arctyDefaults = """
+    # Written by Arcty on every launch. Override any of these in your own Ghostty config.
+    window-padding-x = 12
+    window-padding-y = 10
+    window-padding-balance = true
+    window-padding-color = extend
+    """
+
+    private static func makeConfig() -> ghostty_config_t? {
+        guard let cfg = ghostty_config_new() else { return nil }
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent(AppProfile.supportDirectoryName, isDirectory: true)
+        let defaults = dir.appendingPathComponent("ghostty-defaults.conf")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        if (try? String(contentsOf: defaults, encoding: .utf8)) != arctyDefaults {
+            try? arctyDefaults.write(to: defaults, atomically: true, encoding: .utf8)
+        }
+        defaults.path.withCString { ghostty_config_load_file(cfg, $0) }
+        ghostty_config_load_default_files(cfg)
+        ghostty_config_load_recursive_files(cfg)
+        ghostty_config_finalize(cfg)
+        return cfg
+    }
+
     /// Re-reads the Ghostty config files and applies them to every surface (Cmd+Shift+,).
     public func reloadConfig() {
-        guard let app, let fresh = ghostty_config_new() else { return }
-        ghostty_config_load_default_files(fresh)
-        ghostty_config_load_recursive_files(fresh)
-        ghostty_config_finalize(fresh)
+        guard let app, let fresh = Self.makeConfig() else { return }
         ghostty_app_update_config(app, fresh)
         if let old = config {
             ghostty_config_free(old)

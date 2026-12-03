@@ -35,32 +35,29 @@ public struct PromptComposerView: View {
     public var body: some View {
         let p = theme.palette
         VStack(spacing: 0) {
-            Rectangle()
-                .fill(p.hairlineBorder.swiftUIColor)
-                .frame(height: 1)
-
-            HStack(spacing: 8) {
-                Image(systemName: "text.bubble")
-                    .font(.system(size: 10.5))
-                    .foregroundColor(p.accent.swiftUIColor)
-                Text(verbatim: "Composer → \(targetLabel)")
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+            HStack(spacing: 6) {
+                Text("Composer")
+                    .font(DS.ui(12.5, .semibold))
                     .foregroundColor(p.textPrimary.swiftUIColor)
-                Spacer()
-                Text("↩ Newline · ⌘↩ Send · Esc Close")
-                    .font(.system(size: 10, design: .monospaced))
+                Image(systemName: "arrow.right")
+                    .font(.system(size: 9.5, weight: .semibold))
                     .foregroundColor(p.textMuted.swiftUIColor)
+                Text(verbatim: targetLabel)
+                    .font(DS.ui(12.5))
+                    .foregroundColor(p.textSecondary.swiftUIColor)
+                    .lineLimit(1)
+                Spacer()
                 Button(action: onDismiss) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 10))
-                        .foregroundColor(p.textMuted.swiftUIColor)
-                        .frame(width: 20, height: 20)
+                        .font(.system(size: 11, weight: .medium))
+                        .frame(width: 22, height: 22)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(GhostButtonStyle(palette: p))
+                .help("Close (Esc) — the draft is kept")
             }
             .padding(.horizontal, 12)
-            .padding(.top, 7)
-            .padding(.bottom, 5)
+            .padding(.top, 8)
+            .padding(.bottom, 6)
 
             ZStack(alignment: .topLeading) {
                 NativeComposerTextView(
@@ -78,45 +75,63 @@ public struct PromptComposerView: View {
 
                 if draft.isEmpty {
                     Text("Type a multi-line prompt or paste code blocks…")
-                        .font(.system(size: 12.5, design: .monospaced))
+                        .font(DS.code(12.5))
                         .foregroundColor(p.textMuted.swiftUIColor)
                         .padding(.horizontal, 10)
                         .padding(.top, 8)
                         .allowsHitTesting(false)
                 }
             }
-            .background(p.surfaceElevated.swiftUIColor)
-            .overlay(
-                RoundedRectangle(cornerRadius: 6)
-                    .stroke(p.hairlineBorder.swiftUIColor, lineWidth: 1)
+            .padding(4)
+            .background(
+                RoundedRectangle(cornerRadius: DS.radiusMedium, style: .continuous)
+                    .fill(p.field.swiftUIColor)
             )
-            .cornerRadius(6)
             .padding(.horizontal, 12)
 
             HStack(spacing: 8) {
+                HStack(spacing: 4) {
+                    KeyCap(text: "↩", palette: p)
+                    Text("newline").font(DS.ui(11.5)).foregroundColor(p.textMuted.swiftUIColor)
+                    KeyCap(text: "⌘↩", palette: p).padding(.leading, 6)
+                    Text("send").font(DS.ui(11.5)).foregroundColor(p.textMuted.swiftUIColor)
+                }
                 Spacer()
-                Button("Paste Only") {
+                Button {
                     let content = draft
                     guard !content.isEmpty else { return }
                     onSend(content, false)
                     draft = ""
+                } label: {
+                    Text("Paste only")
+                        .font(DS.ui(12, .medium))
+                        .padding(.horizontal, 10)
+                        .frame(height: 26)
                 }
-                .buttonStyle(.borderless)
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundColor(p.textSecondary.swiftUIColor)
+                .buttonStyle(GhostButtonStyle(palette: p, cornerRadius: 8))
+                .help("Insert into the terminal without pressing Return")
 
-                Button("Send ⌘↩") {
+                Button {
                     let content = draft
                     guard !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
                     onSend(content, true)
                     draft = ""
+                } label: {
+                    Text("Send")
+                        .font(DS.ui(12, .semibold))
+                        .foregroundColor(p.onAccent.swiftUIColor)
+                        .padding(.horizontal, 14)
+                        .frame(height: 26)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(p.accent.swiftUIColor)
+                        )
+                        .opacity(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.45 : 1)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(p.accent.swiftUIColor)
-                .controlSize(.small)
+                .buttonStyle(PressableStyle())
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .padding(.vertical, 9)
         }
         .background(p.surfaceBase.swiftUIColor)
         .onChange(of: draft) { _, newValue in onDraftChange(newValue) }

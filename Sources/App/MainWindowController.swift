@@ -35,6 +35,8 @@ public final class MainWindowController: NSWindowController {
     private var sidebarHost: NSHostingView<SidebarView>!
     private let leftDivider = HairlineDividerView(splitID: "sidebar", axis: .horizontal)
     private let centerContainer = NSView()
+    /// Soft card shadow behind the terminal stage (the stage itself clips its corners).
+    private let stageShadow = NSView()
     private let splitContainer = SplitContainerView()
     private var composerHost: NSHostingView<PromptComposerView>?
     private let rightDivider = HairlineDividerView(splitID: "inspector", axis: .horizontal)
@@ -135,8 +137,16 @@ public final class MainWindowController: NSWindowController {
         sidebarHost = NSHostingView(rootView: sidebar)
         rootView.addSubview(sidebarHost)
 
-        // Center stage
+        // Center stage: the terminal sits on the chrome as a rounded card (Arc-style).
+        leftDivider.showsIdleLine = false
+        rightDivider.showsIdleLine = false
+        stageShadow.wantsLayer = true
+        rootView.addSubview(stageShadow)
         centerContainer.wantsLayer = true
+        centerContainer.layer?.cornerRadius = 10
+        centerContainer.layer?.cornerCurve = .continuous
+        centerContainer.layer?.masksToBounds = true
+        centerContainer.layer?.borderWidth = 0.5
         rootView.addSubview(centerContainer)
         centerContainer.addSubview(splitContainer)
 
@@ -287,7 +297,17 @@ public final class MainWindowController: NSWindowController {
         window?.backgroundColor = p.surfaceTopbar
         rootView.layer?.backgroundColor = p.surfaceBase.cgColor
         centerContainer.layer?.backgroundColor = p.terminalBg.cgColor
-        topHairline.layer?.backgroundColor = p.hairlineBorder.cgColor
+        centerContainer.layer?.borderColor = (p.isDark ? NSColor.white.withAlphaComponent(0.07) : NSColor.black.withAlphaComponent(0.06)).cgColor
+        if let shadowLayer = stageShadow.layer {
+            shadowLayer.backgroundColor = p.terminalBg.cgColor
+            shadowLayer.cornerRadius = 10
+            shadowLayer.cornerCurve = .continuous
+            shadowLayer.shadowColor = NSColor.black.cgColor
+            shadowLayer.shadowOpacity = p.isDark ? 0.35 : 0.08
+            shadowLayer.shadowRadius = p.isDark ? 4 : 8
+            shadowLayer.shadowOffset = CGSize(width: 0, height: -2)
+        }
+        topHairline.isHidden = true
         leftDivider.updateTheme(p)
         rightDivider.updateTheme(p)
         splitContainer.updateFocusStyles()
@@ -325,39 +345,44 @@ public final class MainWindowController: NSWindowController {
         guard bounds.width > 0, bounds.height > 0 else { return }
 
         let hitStrip: CGFloat = 9
-        let bodyHeight = max(100, bounds.height - topBarHeight - 1)
+        let bodyHeight = max(100, bounds.height - topBarHeight)
         topBarHost.frame = NSRect(x: 0, y: bounds.height - topBarHeight, width: bounds.width, height: topBarHeight)
         topHairline.frame = NSRect(x: 0, y: bodyHeight, width: bounds.width, height: 1)
 
-        var leftEdge: CGFloat = 0
+        // Outer margin around the stage card where no panel borders it.
+        let margin: CGFloat = 8
+        var leftEdge: CGFloat = margin
         if store.state.sidebarVisible {
             let clampedLeft = floor(min(max(sidebarWidth, 170), max(170, bounds.width * 0.38)))
             sidebarHost.isHidden = false
             leftDivider.isHidden = false
             sidebarHost.frame = NSRect(x: 0, y: 0, width: clampedLeft, height: bodyHeight)
-            leftDivider.frame = NSRect(x: floor(clampedLeft - hitStrip / 2), y: 0, width: hitStrip, height: bodyHeight)
-            leftEdge = clampedLeft + 1
+            leftDivider.frame = NSRect(x: floor(clampedLeft - hitStrip / 2), y: margin, width: hitStrip, height: bodyHeight - margin)
+            leftEdge = clampedLeft
         } else {
             sidebarHost.isHidden = true
             leftDivider.isHidden = true
         }
 
-        var rightEdge: CGFloat = bounds.width
+        var rightEdge: CGFloat = bounds.width - margin
         if store.state.inspectorVisible, let inspectorHost {
             let clampedRight = floor(min(max(inspectorWidth, 280), max(280, bounds.width * 0.55)))
             inspectorHost.frame = NSRect(x: bounds.width - clampedRight, y: 0, width: clampedRight, height: bodyHeight)
-            rightDivider.frame = NSRect(x: floor(bounds.width - clampedRight - hitStrip / 2), y: 0, width: hitStrip, height: bodyHeight)
-            rightEdge = bounds.width - clampedRight - 1
+            rightDivider.frame = NSRect(x: floor(bounds.width - clampedRight - hitStrip / 2), y: margin, width: hitStrip, height: bodyHeight - margin)
+            rightEdge = bounds.width - clampedRight
         }
 
         let centerW = max(120, rightEdge - leftEdge)
-        centerContainer.frame = NSRect(x: leftEdge, y: 0, width: centerW, height: bodyHeight)
+        let stageFrame = NSRect(x: leftEdge, y: margin, width: centerW, height: bodyHeight - margin)
+        centerContainer.frame = stageFrame
+        stageShadow.frame = stageFrame
+        let stageHeight = stageFrame.height
 
         let composerH: CGFloat = isComposerVisible ? 156 : 0
         if let composerHost, isComposerVisible {
             composerHost.frame = NSRect(x: 0, y: 0, width: centerW, height: composerH)
         }
-        splitContainer.frame = NSRect(x: 0, y: composerH, width: centerW, height: max(80, bodyHeight - composerH))
+        splitContainer.frame = NSRect(x: 0, y: composerH, width: centerW, height: max(80, stageHeight - composerH))
 
         if let omnibarBackdrop {
             omnibarBackdrop.frame = bounds

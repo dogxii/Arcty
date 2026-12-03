@@ -75,110 +75,95 @@ public struct TopBarView: View {
     public var body: some View {
         let p = theme.palette
         ZStack {
-            // Centered Omnibar pill (true horizontal center regardless of left/right content width)
+            // Search field, truly centered regardless of the left/right content width.
             Button(action: onOpenOmnibar) {
-                HStack(spacing: 6) {
+                HStack(spacing: 7) {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: 10.5))
-                    Text("Search tabs, folders, commands…")
-                        .font(.system(size: 11, design: .monospaced))
+                        .font(.system(size: 11, weight: .medium))
+                    Text("Search or run a command")
+                        .font(DS.ui(12))
                         .lineLimit(1)
                     Spacer(minLength: 8)
-                    Text("⌘L")
-                        .font(.system(size: 9.5, design: .monospaced))
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1.5)
-                        .background(p.surfaceBase.swiftUIColor.opacity(0.85))
-                        .cornerRadius(3.5)
+                    KeyCap(text: "⌘L", palette: p)
                 }
-                .foregroundColor(p.textSecondary.swiftUIColor)
-                .padding(.horizontal, 10)
-                .frame(width: 316, height: 24)
-                .background(p.surfaceHover.swiftUIColor.opacity(0.55))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6)
-                        .stroke(p.hairlineBorder.swiftUIColor, lineWidth: 1)
+                .foregroundColor(p.textMuted.swiftUIColor)
+                .padding(.leading, 10)
+                .padding(.trailing, 4)
+                .frame(width: 300, height: 26)
+                .background(
+                    RoundedRectangle(cornerRadius: DS.radiusMedium, style: .continuous)
+                        .fill(p.field.swiftUIColor)
                 )
-                .cornerRadius(6)
+                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableStyle(scale: 0.98))
+            .help("Tabs, folders, agents and commands (⌘L)")
 
-            HStack(spacing: 8) {
-                // Safe inset for macOS traffic lights (centered at y=19 in 38px unifiedCompact titlebar)
+            HStack(spacing: 6) {
+                // Room for the traffic lights (centered at y=19 in the 38 px unified titlebar).
                 Spacer().frame(width: 72)
 
                 TopBarIconButton(
                     systemName: "sidebar.left",
-                    isActive: store.state.sidebarVisible,
+                    isActive: false,
                     palette: p,
                     helpText: "Toggle Sidebar (⌘B)",
                     action: onToggleSidebar
                 )
 
-                // Current directory & git branch pill
-                HStack(spacing: 6) {
+                // Where you are: folder, then branch as quiet secondary text.
+                HStack(spacing: 8) {
                     Text(activeFolderLabel)
-                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                        .font(DS.ui(13, .semibold))
                         .foregroundColor(p.textPrimary.swiftUIColor)
                         .lineLimit(1)
 
                     if let branch = activePane?.gitBranch, !branch.isEmpty {
                         HStack(spacing: 3) {
                             Image(systemName: "arrow.triangle.branch")
-                                .font(.system(size: 9))
+                                .font(.system(size: 10, weight: .medium))
                             Text(branch)
-                                .font(.system(size: 10.5, design: .monospaced))
+                                .font(DS.ui(12))
+                                .lineLimit(1)
+                                .truncationMode(.middle)
                         }
                         .foregroundColor(p.textSecondary.swiftUIColor)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(p.surfaceHover.swiftUIColor.opacity(0.8))
-                        .cornerRadius(4)
+                        .frame(maxWidth: 180, alignment: .leading)
+                        .fixedSize(horizontal: true, vertical: false)
                     }
 
-                    if let pane = activePane, pane.agentCLI != .none {
-                        HStack(spacing: 4) {
-                            Circle()
-                                .fill(pane.activity.dotColor(p))
-                                .frame(width: 5, height: 5)
-                            Text(pane.agentCLI.rawValue)
-                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                        }
-                        .foregroundColor(p.accent.swiftUIColor)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(p.accent.swiftUIColor.opacity(0.14))
-                        .cornerRadius(4)
-                    }
-
-                    ForEach(activeTabPorts.prefix(4), id: \.self) { port in
+                    ForEach(activeTabPorts.prefix(3), id: \.self) { port in
                         PortPill(port: port, palette: p)
                     }
 
                     // Agents elsewhere that wait for you or finished unseen; click cycles to them (⌘J).
                     if attentionCount > 0 {
                         Button(action: onJumpToAttention) {
-                            HStack(spacing: 4) {
-                                Image(systemName: "bell.badge.fill")
-                                    .font(.system(size: 9))
+                            HStack(spacing: 5) {
+                                Circle()
+                                    .fill(p.amberWaiting.swiftUIColor)
+                                    .frame(width: 6, height: 6)
                                 Text(verbatim: attentionCount == 1 ? "1 agent needs you" : "\(attentionCount) agents need you")
-                                    .font(.system(size: 10, weight: .semibold))
+                                    .font(DS.ui(12, .medium))
                             }
-                            .foregroundColor(p.amberWaiting.swiftUIColor)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(p.amberWaiting.swiftUIColor.opacity(0.14))
-                            .cornerRadius(4)
+                            .foregroundColor(p.textPrimary.swiftUIColor)
+                            .padding(.horizontal, 8)
+                            .frame(height: 24)
+                            .background(
+                                RoundedRectangle(cornerRadius: DS.radiusSmall, style: .continuous)
+                                    .fill(p.surfaceHover.swiftUIColor)
+                            )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressableStyle())
                         .help("Jump to it (⌘J)")
+                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
                     }
                 }
+                .animation(DS.ease, value: attentionCount)
 
                 Spacer(minLength: 12)
 
-                // Right utility actions
-                HStack(spacing: 4) {
+                HStack(spacing: 2) {
                     TopBarIconButton(
                         systemName: "rectangle.split.2x1",
                         isActive: false,
@@ -197,14 +182,14 @@ public struct TopBarView: View {
                         systemName: "text.bubble",
                         isActive: uiState.isComposerVisible,
                         palette: p,
-                        helpText: "Multi-line Prompt Composer (⌘E)",
+                        helpText: "Prompt Composer (⌘E)",
                         action: onToggleComposer
                     )
                     TopBarIconButton(
                         systemName: "sidebar.right",
                         isActive: store.state.inspectorVisible,
                         palette: p,
-                        helpText: "Git Diff & Artifact Inspector (⌘\\)",
+                        helpText: "Review Inspector (⌘\\)",
                         action: onToggleInspector
                     )
                 }
@@ -225,23 +210,14 @@ private struct TopBarIconButton: View {
     let helpText: String
     let action: () -> Void
 
-    @State private var hovered = false
-
     var body: some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundColor(isActive ? palette.accent.swiftUIColor : (hovered ? palette.textPrimary.swiftUIColor : palette.textSecondary.swiftUIColor))
-                .frame(width: 26, height: 24)
-                .background(
-                    RoundedRectangle(cornerRadius: 5)
-                        .fill(isActive ? palette.accent.swiftUIColor.opacity(0.14) : (hovered ? palette.surfaceHover.swiftUIColor : Color.clear))
-                )
-                .contentShape(Rectangle())
+                .font(.system(size: 12.5, weight: .regular))
+                .frame(width: 28, height: 26)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(GhostButtonStyle(palette: palette, isActive: isActive))
         .help(helpText)
-        .onHover { hovered = $0 }
     }
 }
 
@@ -249,7 +225,6 @@ private struct TopBarIconButton: View {
 private struct PortPill: View {
     let port: Int
     let palette: ThemeEngine.Palette
-    @State private var hovered = false
 
     private var url: URL? { URL.localhost(port: port) }
 
@@ -262,16 +237,12 @@ private struct PortPill: View {
                     .fill(palette.greenRunning.swiftUIColor)
                     .frame(width: 5, height: 5)
                 Text(verbatim: ":\(port)")
-                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .font(DS.ui(12, .medium).monospacedDigit())
             }
-            .foregroundColor(hovered ? palette.textPrimary.swiftUIColor : palette.textSecondary.swiftUIColor)
             .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(palette.surfaceHover.swiftUIColor.opacity(hovered ? 1 : 0.7))
-            .cornerRadius(4)
+            .frame(height: 24)
         }
-        .buttonStyle(.plain)
-        .onHover { hovered = $0 }
+        .buttonStyle(GhostButtonStyle(palette: palette))
         .help("Open http://localhost:\(port) · Right-click for more")
         .contextMenu {
             Button("Open in Browser") {

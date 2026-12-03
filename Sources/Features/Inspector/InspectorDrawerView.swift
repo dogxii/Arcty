@@ -30,6 +30,7 @@ public struct InspectorDrawerView: View {
     @State private var toastMessage: String?
     @State private var previewURL: URL?
     @State private var discoveredArtifacts: [URL] = []
+    @Namespace private var tabNamespace
 
     public var onInjectReference: (String) -> Void
     public var onClose: () -> Void
@@ -53,44 +54,57 @@ public struct InspectorDrawerView: View {
     public var body: some View {
         let p = theme.palette
         VStack(spacing: 0) {
-            // Segmented header
-            HStack(spacing: 4) {
-                ForEach(InspectorTab.allCases, id: \.self) { tab in
-                    let selected = activeTab == tab
-                    Button {
-                        activeTab = tab
-                        refreshCurrentTab()
-                    } label: {
-                        Text(tab.rawValue)
-                            .font(.system(size: 11, weight: selected ? .semibold : .regular, design: .monospaced))
-                            .foregroundColor(selected ? p.textPrimary.swiftUIColor : p.textSecondary.swiftUIColor)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(selected ? p.surfaceHover.swiftUIColor : Color.clear)
-                            .cornerRadius(5)
+            // Segmented control: a raised pill glides between tabs (PawKit Segmented).
+            HStack(spacing: 6) {
+                HStack(spacing: 2) {
+                    ForEach(InspectorTab.allCases, id: \.self) { tab in
+                        let selected = activeTab == tab
+                        Button {
+                            withAnimation(DS.spring) { activeTab = tab }
+                            refreshCurrentTab()
+                        } label: {
+                            Text(tab.rawValue)
+                                .font(DS.ui(12, .medium))
+                                .foregroundColor(selected ? p.textPrimary.swiftUIColor : p.textSecondary.swiftUIColor)
+                                .padding(.horizontal, 10)
+                                .frame(height: 24)
+                                .background {
+                                    if selected {
+                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                            .fill(p.surfaceRaised.swiftUIColor)
+                                            .shadow(color: .black.opacity(p.isDark ? 0.3 : 0.08), radius: 1.5, y: 1)
+                                            .matchedGeometryEffect(id: "inspector-tab", in: tabNamespace)
+                                    }
+                                }
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(PressableStyle())
                     }
-                    .buttonStyle(.plain)
                 }
+                .padding(2)
+                .background(
+                    RoundedRectangle(cornerRadius: DS.radiusMedium, style: .continuous)
+                        .fill(p.field.swiftUIColor)
+                )
                 Spacer()
                 Button(action: refreshCurrentTab) {
                     Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 10))
-                        .foregroundColor(p.textMuted.swiftUIColor)
+                        .font(.system(size: 11, weight: .medium))
+                        .frame(width: 24, height: 24)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(GhostButtonStyle(palette: p))
+                .help("Refresh")
 
                 Button(action: onClose) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 10))
-                        .foregroundColor(p.textMuted.swiftUIColor)
+                        .font(.system(size: 11, weight: .medium))
+                        .frame(width: 24, height: 24)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(GhostButtonStyle(palette: p))
+                .help("Close Inspector")
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .frame(height: 36)
-
-            Rectangle().fill(p.hairlineBorder.swiftUIColor).frame(height: 1)
+            .frame(height: 44)
 
             switch activeTab {
             case .diff:
@@ -141,42 +155,48 @@ public struct InspectorDrawerView: View {
                     Button {
                         filesListExpanded.toggle()
                     } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: filesListExpanded ? "chevron.down" : "chevron.right")
-                                .font(.system(size: 9, weight: .semibold))
+                        HStack(spacing: 5) {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundColor(p.textMuted.swiftUIColor)
+                                .rotationEffect(.degrees(filesListExpanded ? 90 : 0))
                             Text(snap.branch)
-                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                .font(DS.ui(12.5, .semibold))
+                                .foregroundColor(p.textPrimary.swiftUIColor)
+                                .lineLimit(1)
                         }
-                        .foregroundColor(p.textPrimary.swiftUIColor)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableStyle())
 
                     Text(verbatim: "+\(snap.totalAdditions)")
-                        .font(.system(size: 10, design: .monospaced))
+                        .font(DS.ui(11.5, .medium).monospacedDigit())
                         .foregroundColor(p.diffAddFg.swiftUIColor)
-                    Text(verbatim: "-\(snap.totalDeletions)")
-                        .font(.system(size: 10, design: .monospaced))
+                    Text(verbatim: "−\(snap.totalDeletions)")
+                        .font(DS.ui(11.5, .medium).monospacedDigit())
                         .foregroundColor(p.diffDelFg.swiftUIColor)
                     Spacer()
                     if let selectedDiffFile {
-                        Button("Send @file") {
+                        Button {
                             injectWithToast("@\(selectedDiffFile) ")
+                        } label: {
+                            Label("Send to agent", systemImage: "arrow.up.forward")
+                                .font(DS.ui(11.5, .medium))
+                                .padding(.horizontal, 7)
+                                .frame(height: 22)
                         }
-                        .buttonStyle(.borderless)
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundColor(p.accent.swiftUIColor)
+                        .buttonStyle(GhostButtonStyle(palette: p))
+                        .help("Insert @\(selectedDiffFile) into the focused terminal")
+                    } else {
+                        Text(verbatim: snap.files.count == 1 ? "1 file" : "\(snap.files.count) files")
+                            .font(DS.ui(11.5))
+                            .foregroundColor(p.textMuted.swiftUIColor)
                     }
-                    Text(verbatim: snap.files.count == 1 ? "1 file" : "\(snap.files.count) files")
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundColor(p.textMuted.swiftUIColor)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-
-                Rectangle().fill(p.hairlineBorder.swiftUIColor).frame(height: 1)
+                .padding(.horizontal, 12)
+                .frame(height: 32)
 
                 if snap.files.isEmpty {
-                    emptyState("Working tree clean", icon: "checkmark.circle", palette: p)
+                    emptyState("Working tree clean", detail: "Edits your agents make will show up here live.", icon: "checkmark.circle", palette: p)
                 } else {
                     if filesListExpanded {
                         // opencode-rune style compact vertical changed-files list
@@ -191,20 +211,20 @@ public struct InspectorDrawerView: View {
                                         selectionEndLine = nil
                                         loadDiff(repoRoot: snap.repoRoot, path: file.path)
                                     } label: {
-                                        HStack(spacing: 6) {
-                                            Text(file.status)
-                                                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                                                .foregroundColor(statusColor(file.status, palette: p))
-                                                .frame(width: 18, alignment: .leading)
+                                        HStack(spacing: 7) {
+                                            Circle()
+                                                .fill(statusColor(file.status, palette: p))
+                                                .frame(width: 6, height: 6)
+                                                .help(statusLabel(file.status))
                                             Text((file.path as NSString).lastPathComponent)
-                                                .font(.system(size: 11, weight: isSelected ? .semibold : .regular, design: .monospaced))
+                                                .font(DS.ui(12.5, isSelected ? .medium : .regular))
                                                 .foregroundColor(isSelected ? p.textPrimary.swiftUIColor : p.textSecondary.swiftUIColor)
                                                 .lineLimit(1)
                                                 .layoutPriority(1)
                                             let dir = (file.path as NSString).deletingLastPathComponent
                                             if !dir.isEmpty {
                                                 Text(dir)
-                                                    .font(.system(size: 9.5, design: .monospaced))
+                                                    .font(DS.ui(11))
                                                     .foregroundColor(p.textMuted.swiftUIColor)
                                                     .lineLimit(1)
                                                     .truncationMode(.head)
@@ -212,22 +232,24 @@ public struct InspectorDrawerView: View {
                                             Spacer(minLength: 4)
                                             if file.additions > 0 {
                                                 Text(verbatim: "+\(file.additions)")
-                                                    .font(.system(size: 9.5, design: .monospaced))
+                                                    .font(DS.ui(11).monospacedDigit())
                                                     .foregroundColor(p.diffAddFg.swiftUIColor)
                                             }
                                             if file.deletions > 0 {
-                                                Text(verbatim: "-\(file.deletions)")
-                                                    .font(.system(size: 9.5, design: .monospaced))
+                                                Text(verbatim: "−\(file.deletions)")
+                                                    .font(DS.ui(11).monospacedDigit())
                                                     .foregroundColor(p.diffDelFg.swiftUIColor)
                                             }
                                         }
                                         .padding(.horizontal, 8)
-                                        .padding(.vertical, 4)
-                                        .background(isSelected ? p.surfaceSelected.swiftUIColor : Color.clear)
-                                        .cornerRadius(4)
+                                        .frame(height: 26)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: DS.radiusSmall, style: .continuous)
+                                                .fill(isSelected ? p.surfaceSelected.swiftUIColor : Color.clear)
+                                        )
                                         .contentShape(Rectangle())
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(HoverFillStyle(palette: p))
                                     .help(file.path)
                                     .contextMenu {
                                         Button("Send @\(file.path)") { injectWithToast("@\(file.path) ") }
@@ -247,9 +269,10 @@ public struct InspectorDrawerView: View {
                             .padding(.vertical, 6)
                         }
                         // Hug the rows when there are few files instead of reserving a fixed block.
-                        .frame(height: min(CGFloat(snap.files.count) * 24 + 12, 180))
+                        .frame(height: min(CGFloat(snap.files.count) * 28 + 12, 196))
 
                         Rectangle().fill(p.hairlineBorder.swiftUIColor).frame(height: 1)
+                            .padding(.horizontal, 12)
                     }
 
                     // Virtualized Full-Width Hunk Diff Lines — click any line to inject `@file#L<n>` into active CLI!
@@ -271,43 +294,54 @@ public struct InspectorDrawerView: View {
                         }
 
                         if let toast = toastMessage {
-                            Text(toast)
-                                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                                .foregroundColor(p.textPrimary.swiftUIColor)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(p.surfaceSelected.swiftUIColor)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 6)
-                                        .stroke(p.accent.swiftUIColor.opacity(0.5), lineWidth: 1)
-                                )
-                                .cornerRadius(6)
-                                .padding(.bottom, 10)
-                                .transition(.opacity)
+                            HStack(spacing: 6) {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundColor(p.greenRunning.swiftUIColor)
+                                Text(toast)
+                                    .foregroundColor(p.textPrimary.swiftUIColor)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                            .font(DS.ui(12, .medium))
+                            .padding(.horizontal, 12)
+                            .frame(height: 30)
+                            .background(Capsule(style: .continuous).fill(p.surfaceRaised.swiftUIColor))
+                            .shadow(color: .black.opacity(p.isDark ? 0.45 : 0.12), radius: 10, y: 6)
+                            .padding(.bottom, 12)
+                            .padding(.horizontal, 12)
+                            .transition(.opacity.combined(with: .offset(y: 6)))
                         }
                     }
                 }
             }
         } else {
-            emptyState("Not a Git repository", icon: "folder.badge.questionmark", palette: p)
+            emptyState("Not a Git repository", detail: "Changes appear here when the focused pane is inside a repo.", icon: "folder.badge.questionmark", palette: p)
         }
     }
 
     private func statusColor(_ code: String, palette p: ThemeEngine.Palette) -> Color {
         if code.contains("D") { return p.diffDelFg.swiftUIColor }
         if code.contains("A") || code == "??" { return p.diffAddFg.swiftUIColor }
-        return p.accent.swiftUIColor
+        return p.amberWaiting.swiftUIColor
+    }
+
+    private func statusLabel(_ code: String) -> String {
+        if code == "??" { return "Untracked" }
+        if code.contains("D") { return "Deleted" }
+        if code.contains("A") { return "Added" }
+        if code.contains("R") { return "Renamed" }
+        return "Modified"
     }
 
     private func injectWithToast(_ ref: String) {
         onInjectReference(ref)
         let msg = "Sent \(ref.trimmingCharacters(in: .whitespaces)) → terminal"
-        withAnimation(.easeOut(duration: 0.15)) {
+        withAnimation(DS.ease) {
             toastMessage = msg
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
             if toastMessage == msg {
-                withAnimation(.easeIn(duration: 0.2)) {
+                withAnimation(DS.ease) {
                     toastMessage = nil
                 }
             }
@@ -358,17 +392,17 @@ public struct InspectorDrawerView: View {
                 .frame(width: 2)
 
             Text(verbatim: lineNum.map(String.init) ?? "")
-                .font(.system(size: 10, design: .monospaced))
+                .font(DS.code(10.5))
                 .foregroundColor(isLineSelected ? p.accent.swiftUIColor : p.textMuted.swiftUIColor)
                 .frame(width: 32, alignment: .trailing)
 
             Text(verbatim: prefix)
-                .font(.system(size: 11, design: .monospaced))
+                .font(DS.code(11.5))
                 .foregroundColor(fg.opacity(0.8))
                 .frame(width: 8)
 
             Text(verbatim: line.text.isEmpty ? " " : line.text)
-                .font(.system(size: 11, design: .monospaced))
+                .font(DS.code(11.5))
                 .foregroundColor(fg)
                 .fixedSize(horizontal: true, vertical: false)
 
@@ -416,35 +450,40 @@ public struct InspectorDrawerView: View {
     private func previewContent(palette p: ThemeEngine.Palette) -> some View {
         if let url = previewURL {
             VStack(spacing: 0) {
-                HStack {
+                HStack(spacing: 6) {
+                    Image(systemName: iconForFile(url))
+                        .font(.system(size: 12))
+                        .foregroundColor(p.textMuted.swiftUIColor)
                     Text(url.lastPathComponent)
-                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .font(DS.ui(12.5, .semibold))
                         .foregroundColor(p.textPrimary.swiftUIColor)
                         .lineLimit(1)
+                        .truncationMode(.middle)
                     Spacer()
-                    Button("Send @path") {
+                    Button {
                         onInjectReference("@\(url.path) ")
+                    } label: {
+                        Label("Send to agent", systemImage: "arrow.up.forward")
+                            .font(DS.ui(11.5, .medium))
+                            .padding(.horizontal, 7)
+                            .frame(height: 22)
                     }
-                    .buttonStyle(.borderless)
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundColor(p.accent.swiftUIColor)
+                    .buttonStyle(GhostButtonStyle(palette: p))
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-
-                Rectangle().fill(p.hairlineBorder.swiftUIColor).frame(height: 1)
+                .padding(.horizontal, 12)
+                .frame(height: 32)
 
                 NativeFilePreviewHost(url: url, palette: p)
             }
         } else {
-            emptyState("Select a doc/image from Artifacts or Cmd+Click a path", icon: "doc.richtext", palette: p)
+            emptyState("Nothing to preview", detail: "Pick a file from Artifacts, or ⌘-click a path in the terminal.", icon: "doc.richtext", palette: p)
         }
     }
 
     @ViewBuilder
     private func artifactsContent(palette p: ThemeEngine.Palette) -> some View {
         if discoveredArtifacts.isEmpty {
-            emptyState("No recent Markdown or image artifacts", icon: "sparkles.rectangle.stack", palette: p)
+            emptyState("No artifacts yet", detail: "Markdown and images your agents write here will show up.", icon: "sparkles.rectangle.stack", palette: p)
         } else {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {
@@ -453,17 +492,22 @@ public struct InspectorDrawerView: View {
                             previewURL = url
                             activeTab = .preview
                         } label: {
-                            HStack(spacing: 8) {
+                            HStack(spacing: 10) {
                                 Image(systemName: iconForFile(url))
-                                    .font(.system(size: 11))
-                                    .foregroundColor(p.accent.swiftUIColor)
+                                    .font(.system(size: 13))
+                                    .foregroundColor(p.textSecondary.swiftUIColor)
+                                    .frame(width: 28, height: 28)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                            .fill(p.surfaceHover.swiftUIColor)
+                                    )
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(url.lastPathComponent)
-                                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                        .font(DS.ui(12.5, .medium))
                                         .foregroundColor(p.textPrimary.swiftUIColor)
                                         .lineLimit(1)
                                     Text(url.deletingLastPathComponent().lastPathComponent)
-                                        .font(.system(size: 9, design: .monospaced))
+                                        .font(DS.ui(11))
                                         .foregroundColor(p.textMuted.swiftUIColor)
                                         .lineLimit(1)
                                 }
@@ -471,30 +515,38 @@ public struct InspectorDrawerView: View {
                             }
                             .padding(.horizontal, 8)
                             .padding(.vertical, 6)
-                            .background(p.surfaceHover.swiftUIColor.opacity(0.45))
-                            .cornerRadius(5)
+                            .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(HoverFillStyle(palette: p))
                     }
                 }
-                .padding(10)
+                .padding(8)
             }
         }
     }
 
-    private func emptyState(_ text: String, icon: String, palette p: ThemeEngine.Palette) -> some View {
-        VStack(spacing: 8) {
+    private func emptyState(_ text: String, detail: String? = nil, icon: String, palette p: ThemeEngine.Palette) -> some View {
+        VStack(spacing: 6) {
             Spacer()
             Image(systemName: icon)
-                .font(.system(size: 22))
-                .foregroundColor(p.textMuted.swiftUIColor)
+                .font(.system(size: 18, weight: .medium))
+                .foregroundColor(p.textSecondary.swiftUIColor)
+                .frame(width: 44, height: 44)
+                .background(Circle().fill(p.surfaceHover.swiftUIColor))
+                .padding(.bottom, 4)
             Text(text)
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundColor(p.textMuted.swiftUIColor)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 16)
+                .font(DS.ui(13, .semibold))
+                .foregroundColor(p.textPrimary.swiftUIColor)
+            if let detail {
+                Text(detail)
+                    .font(DS.ui(12))
+                    .foregroundColor(p.textMuted.swiftUIColor)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Spacer()
         }
+        .padding(.horizontal, 24)
         .frame(maxWidth: .infinity)
     }
 
@@ -640,8 +692,8 @@ private struct NativeFilePreviewHost: View {
 
                     Rectangle().fill(palette.hairlineBorder.swiftUIColor).frame(height: 1)
                     HStack(spacing: 8) {
-                        Text(verbatim: "\(Int(nsImg.size.width))×\(Int(nsImg.size.height))")
-                            .font(.system(size: 10, design: .monospaced))
+                        Text(verbatim: "\(Int(nsImg.size.width)) × \(Int(nsImg.size.height))")
+                            .font(DS.ui(11).monospacedDigit())
                             .foregroundColor(palette.textMuted.swiftUIColor)
                         Spacer()
                         Button("−") { imageZoom = max(1.0, imageZoom - 0.5) }
@@ -653,7 +705,7 @@ private struct NativeFilePreviewHost: View {
                         Button("+") { imageZoom = min(4.0, imageZoom + 0.5) }
                             .buttonStyle(.borderless)
                     }
-                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .font(DS.ui(11.5, .medium).monospacedDigit())
                     .foregroundColor(palette.textSecondary.swiftUIColor)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)

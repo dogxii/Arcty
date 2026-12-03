@@ -113,7 +113,7 @@ public struct MarkdownBlockView: View {
             VStack(alignment: .leading, spacing: 0) {
                 if !lang.isEmpty {
                     Text(lang)
-                        .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                        .font(DS.ui(11, .medium))
                         .foregroundColor(palette.textMuted.swiftUIColor)
                         .padding(.horizontal, 10)
                         .padding(.top, 6)
@@ -391,7 +391,7 @@ private struct NativeMermaidDiagramView: View {
                         .font(.system(size: 10))
                         .foregroundColor(palette.accent.swiftUIColor)
                     Text("mermaid")
-                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        .font(DS.ui(11, .semibold))
                         .foregroundColor(palette.textMuted.swiftUIColor)
                 }
                 Spacer()
@@ -400,7 +400,7 @@ private struct NativeMermaidDiagramView: View {
                         showSource.toggle()
                     }
                     .buttonStyle(.borderless)
-                    .font(.system(size: 9.5, design: .monospaced))
+                    .font(DS.ui(11, .medium))
                     .foregroundColor(palette.accent.swiftUIColor)
                 }
             }
@@ -426,7 +426,7 @@ private struct NativeMermaidDiagramView: View {
                                 VStack(spacing: 2) {
                                     if let label = edge.label {
                                         Text(label)
-                                            .font(.system(size: 9, design: .monospaced))
+                                            .font(DS.ui(10.5))
                                             .foregroundColor(palette.textMuted.swiftUIColor)
                                     }
                                     Image(systemName: "arrow.right")
@@ -452,16 +452,15 @@ private struct NativeMermaidDiagramView: View {
 
     private func nodePill(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+            .font(DS.ui(12, .medium))
             .foregroundColor(palette.textPrimary.swiftUIColor)
             .multilineTextAlignment(.center)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(palette.surfaceBase.swiftUIColor)
-            .overlay(
-                RoundedRectangle(cornerRadius: 6)
-                    .stroke(palette.accent.swiftUIColor.opacity(0.45), lineWidth: 1)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(palette.surfaceRaised.swiftUIColor)
+                    .shadow(color: .black.opacity(palette.isDark ? 0.3 : 0.08), radius: 2, y: 1)
             )
-            .cornerRadius(6)
     }
 }

@@ -25,6 +25,7 @@ public struct SidebarView: View {
     @State private var worktreeRepoRoot: String?
     @State private var worktreesExpanded: Bool = true
     @State private var blueprintsExpanded: Bool = true
+    @Namespace private var selectionNamespace
 
     public init(
         store: WorkspaceStore = .shared,
@@ -74,139 +75,30 @@ public struct SidebarView: View {
     public var body: some View {
         let p = theme.palette
         VStack(spacing: 0) {
-            // Spaces Selector Strip
-            HStack(spacing: 4) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 4) {
-                        ForEach(store.state.spaces) { space in
-                            let isSelected = space.id == store.state.activeSpaceID
-                            Button {
-                                store.selectSpace(space.id)
-                            } label: {
-                                HStack(spacing: 5) {
-                                    Circle()
-                                        .fill((NSColor(hex: space.accentHex) ?? p.accent).swiftUIColor)
-                                        .frame(width: 6, height: 6)
-                                    Text(space.name)
-                                        .font(.system(size: 11, weight: isSelected ? .semibold : .regular))
-                                        .lineLimit(1)
-                                }
-                                .foregroundColor(isSelected ? p.textPrimary.swiftUIColor : p.textSecondary.swiftUIColor)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 5)
-                                .background(isSelected ? p.surfaceSelected.swiftUIColor : Color.clear)
-                                .cornerRadius(6)
-                            }
-                            .buttonStyle(.plain)
-                            .contextMenu {
-                                Button("Rename Space…") {
-                                    onRenameSpace(space.id)
-                                }
-                                if store.state.spaces.count > 1 {
-                                    Divider()
-                                    Button("Delete Space…", role: .destructive) {
-                                        onDeleteSpace(space.id)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            spacesStrip(palette: p)
 
-                Button(action: onCreateSpace) {
-                    Image(systemName: "folder.badge.plus")
-                        .font(.system(size: 11))
-                        .foregroundColor(p.textMuted.swiftUIColor)
-                        .frame(width: 24, height: 24)
-                }
-                .buttonStyle(.plain)
-                .help("New Space from Folder / Git Worktree")
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-
-            Rectangle()
-                .fill(p.hairlineBorder.swiftUIColor)
-                .frame(height: 1)
-
-            // Scrollable Sections: Pinned + Sessions + Worktrees + Blueprints
             ScrollView(.vertical, showsIndicators: false) {
-                LazyVStack(alignment: .leading, spacing: 3) {
+                LazyVStack(alignment: .leading, spacing: 2) {
                     if !pinnedTabs.isEmpty {
-                        sectionHeader("PINNED", palette: p)
+                        groupHeader("Pinned", palette: p)
                         ForEach(pinnedTabs) { tab in
                             draggableTabRow(tab, palette: p)
                         }
-                        Spacer().frame(height: 10)
+                        Spacer().frame(height: 8)
                     }
-
-                    HStack {
-                        sectionHeader("SESSIONS", palette: p)
-                        Spacer()
-                        Button(action: onNewTab) {
-                            HStack(spacing: 3) {
-                                Image(systemName: "plus")
-                                    .font(.system(size: 9.5, weight: .semibold))
-                                Text("New")
-                                    .font(.system(size: 10, design: .monospaced))
-                            }
-                            .foregroundColor(p.textSecondary.swiftUIColor)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(p.surfaceHover.swiftUIColor.opacity(0.6))
-                            .cornerRadius(4)
-                        }
-                        .buttonStyle(.plain)
-                        .help("New Terminal Tab (⌘T)")
-                    }
-                    .padding(.trailing, 4)
 
                     ForEach(regularTabs) { tab in
                         draggableTabRow(tab, palette: p)
                     }
+                    newTabRow(palette: p)
 
-                    // Git Worktrees Section (auto-discovered for active repo). A repo with only its
-                    // main checkout would just repeat the current tab, so the section appears once a
-                    // second worktree exists; new ones are created from the Sessions menu / Omnibar.
+                    // Worktrees of the active repo. A repo with only its main checkout would just
+                    // repeat the current tab, so the group appears once a second worktree exists;
+                    // new ones are created from the Sessions menu / Omnibar (⌥⌘N).
                     if let repoRoot = worktreeRepoRoot, worktrees.count > 1 {
-                        Spacer().frame(height: 12)
-                        HStack(spacing: 4) {
-                            Button {
-                                worktreesExpanded.toggle()
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: worktreesExpanded ? "chevron.down" : "chevron.right")
-                                        .font(.system(size: 8.5, weight: .semibold))
-                                        .foregroundColor(p.textMuted.swiftUIColor)
-                                    Text(verbatim: "WORKTREES \(worktrees.count)")
-                                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                                        .tracking(0.6)
-                                        .foregroundColor(p.textMuted.swiftUIColor)
-                                        .lineLimit(1)
-                                        .fixedSize()
-                                }
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-
-                            Spacer(minLength: 4)
-
-                            Button {
-                                onCreateWorktree(repoRoot)
-                            } label: {
-                                Image(systemName: "plus")
-                                    .font(.system(size: 9.5, weight: .semibold))
-                                    .foregroundColor(p.textSecondary.swiftUIColor)
-                                    .frame(width: 20, height: 18)
-                                    .background(p.surfaceHover.swiftUIColor.opacity(0.6))
-                                    .cornerRadius(4)
-                            }
-                            .buttonStyle(.plain)
-                            .help("New Git Worktree…")
+                        groupHeader("Worktrees", expanded: $worktreesExpanded, palette: p) {
+                            onCreateWorktree(repoRoot)
                         }
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 4)
-
                         if worktreesExpanded {
                             ForEach(worktrees) { wt in
                                 worktreeRow(wt, repoRoot: repoRoot, palette: p)
@@ -214,27 +106,8 @@ public struct SidebarView: View {
                         }
                     }
 
-                    // Saved Split Blueprints Section
                     if !store.blueprints.isEmpty {
-                        Spacer().frame(height: 12)
-                        Button {
-                            blueprintsExpanded.toggle()
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: blueprintsExpanded ? "chevron.down" : "chevron.right")
-                                    .font(.system(size: 8.5, weight: .semibold))
-                                    .foregroundColor(p.textMuted.swiftUIColor)
-                                Text(verbatim: "BLUEPRINTS \(store.blueprints.count)")
-                                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                                    .tracking(0.6)
-                                    .foregroundColor(p.textMuted.swiftUIColor)
-                                Spacer()
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 4)
-
+                        groupHeader("Blueprints", expanded: $blueprintsExpanded, palette: p)
                         if blueprintsExpanded {
                             ForEach(store.blueprints) { bp in
                                 blueprintRow(bp, palette: p)
@@ -242,68 +115,179 @@ public struct SidebarView: View {
                         }
                     }
                 }
-                .padding(.vertical, 10)
                 .padding(.horizontal, 8)
+                .padding(.top, 4)
+                .padding(.bottom, 12)
+                .animation(DS.spring, value: store.state.activeTabID)
             }
 
-            Rectangle()
-                .fill(p.hairlineBorder.swiftUIColor)
-                .frame(height: 1)
-
-            // Bottom Footer: Cmd+Shift+T Trash & zmx indicator
-            HStack(spacing: 8) {
-                if !store.state.closedTabs.isEmpty {
-                    Button {
-                        _ = store.reopenLastClosedTab()
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "arrow.uturn.backward")
-                                .font(.system(size: 10))
-                            Text("Reopen (\(store.state.closedTabs.count))")
-                                .font(.system(size: 10, design: .monospaced))
-                        }
-                        .foregroundColor(p.textPrimary.swiftUIColor)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(p.surfaceHover.swiftUIColor)
-                        .cornerRadius(4)
-                    }
-                    .buttonStyle(.plain)
-                    .help("Reopen Closed Tab (⇧⌘T)")
-                } else {
-                    HStack(spacing: 5) {
-                        Circle()
-                            .fill(ZmxSessionManager.shared.executablePath != nil ? p.greenRunning.swiftUIColor : p.amberWaiting.swiftUIColor)
-                            .frame(width: 5, height: 5)
-                        Text(ZmxSessionManager.shared.executablePath != nil ? "zmx persistent" : "ephemeral")
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundColor(p.textMuted.swiftUIColor)
-                    }
-                }
-                Spacer()
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
+            footer(palette: p)
         }
         .background(p.surfaceBase.swiftUIColor)
         .onAppear { refreshWorktrees() }
         .onChange(of: activeCwdKey) { _, _ in refreshWorktrees() }
     }
 
+    // MARK: - Pieces
+
+    private func spacesStrip(palette p: ThemeEngine.Palette) -> some View {
+        HStack(spacing: 4) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 2) {
+                    ForEach(store.state.spaces) { space in
+                        let isSelected = space.id == store.state.activeSpaceID
+                        Button {
+                            withAnimation(DS.spring) { store.selectSpace(space.id) }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill((NSColor(hex: space.accentHex) ?? p.accent).swiftUIColor)
+                                    .frame(width: 7, height: 7)
+                                Text(space.name)
+                                    .font(DS.ui(12.5, isSelected ? .semibold : .medium))
+                                    .lineLimit(1)
+                            }
+                            .foregroundColor(isSelected ? p.textPrimary.swiftUIColor : p.textSecondary.swiftUIColor)
+                            .padding(.horizontal, 9)
+                            .frame(height: 26)
+                            .background {
+                                if isSelected {
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .fill(p.surfaceSelected.swiftUIColor)
+                                        .matchedGeometryEffect(id: "space-selection", in: selectionNamespace)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(PressableStyle())
+                        .contextMenu {
+                            Button("Rename Space…") {
+                                onRenameSpace(space.id)
+                            }
+                            if store.state.spaces.count > 1 {
+                                Divider()
+                                Button("Delete Space…", role: .destructive) {
+                                    onDeleteSpace(space.id)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Button(action: onCreateSpace) {
+                Image(systemName: "plus")
+                    .font(.system(size: 11, weight: .medium))
+                    .frame(width: 24, height: 24)
+            }
+            .buttonStyle(GhostButtonStyle(palette: p))
+            .help("New Space from Folder… (⇧⌘N)")
+        }
+        .padding(.horizontal, 8)
+        .padding(.top, 8)
+        .padding(.bottom, 6)
+    }
+
+    private func newTabRow(palette p: ThemeEngine.Palette) -> some View {
+        NewTabRow(palette: p, action: onNewTab)
+    }
+
+    /// Group label in sentence case (PawKit: no tracked caps, no dividers). Optional disclosure
+    /// and "+" action.
+    private func groupHeader(
+        _ title: String,
+        expanded: Binding<Bool>? = nil,
+        palette p: ThemeEngine.Palette,
+        onAdd: (() -> Void)? = nil
+    ) -> some View {
+        HStack(spacing: 4) {
+            Button {
+                withAnimation(DS.ease) { expanded?.wrappedValue.toggle() }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(title)
+                        .font(DS.groupLabel)
+                        .foregroundColor(p.textMuted.swiftUIColor)
+                    if let expanded {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 8, weight: .bold))
+                            .foregroundColor(p.textMuted.swiftUIColor)
+                            .rotationEffect(.degrees(expanded.wrappedValue ? 90 : 0))
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(expanded == nil)
+
+            Spacer(minLength: 4)
+
+            if let onAdd {
+                Button(action: onAdd) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 10, weight: .medium))
+                        .frame(width: 20, height: 20)
+                }
+                .buttonStyle(GhostButtonStyle(palette: p))
+                .help("New Git Worktree… (⌥⌘N)")
+            }
+        }
+        .padding(.leading, 8)
+        .padding(.trailing, 2)
+        .padding(.top, 14)
+        .padding(.bottom, 2)
+    }
+
+    /// Only says something when there is something to say.
+    @ViewBuilder
+    private func footer(palette p: ThemeEngine.Palette) -> some View {
+        let zmxMissing = ZmxSessionManager.shared.executablePath == nil
+        if !store.state.closedTabs.isEmpty || zmxMissing {
+            HStack(spacing: 8) {
+                if !store.state.closedTabs.isEmpty {
+                    Button {
+                        _ = store.reopenLastClosedTab()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "arrow.uturn.backward")
+                                .font(.system(size: 11, weight: .medium))
+                            Text(verbatim: store.state.closedTabs.count == 1
+                                 ? "Reopen closed tab"
+                                 : "Reopen closed tab (\(store.state.closedTabs.count))")
+                                .font(DS.ui(12))
+                        }
+                        .padding(.horizontal, 8)
+                        .frame(height: 26)
+                    }
+                    .buttonStyle(GhostButtonStyle(palette: p))
+                    .help("Reopen Closed Tab (⇧⌘T)")
+                } else {
+                    Label("zmx not found — sessions end when Arcty quits", systemImage: "exclamationmark.triangle.fill")
+                        .font(DS.ui(11.5))
+                        .foregroundColor(p.amberWaiting.swiftUIColor)
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 8)
+        }
+    }
+
     @ViewBuilder
     private func draggableTabRow(_ tab: WorkspaceTab, palette p: ThemeEngine.Palette) -> some View {
         VStack(spacing: 0) {
             if dropTargetTabID == tab.id && draggedTabID != tab.id {
-                Rectangle()
+                Capsule()
                     .fill(p.accent.swiftUIColor)
                     .frame(height: 2)
-                    .cornerRadius(1)
-                    .padding(.horizontal, 6)
+                    .padding(.horizontal, 8)
             }
             SidebarTabRow(
                 tab: tab,
                 store: store,
                 palette: p,
+                selectionNamespace: selectionNamespace,
                 onRename: { onRenameTab(tab.id) },
                 onClose: { onCloseTab(tab.id) },
                 onSaveBlueprint: { onSaveBlueprint(tab.id) }
@@ -330,35 +314,36 @@ public struct SidebarView: View {
     @ViewBuilder
     private func worktreeRow(_ wt: GitWorktreeInfo, repoRoot: String, palette p: ThemeEngine.Palette) -> some View {
         let isOpen = isWorktreeOpenInSpace(wt.path)
-        Button {
+        HoverRow(palette: p) {
             _ = store.openOrFocusWorktree(path: wt.path, branch: wt.branch)
-        } label: {
-            HStack(spacing: 7) {
-                Circle()
-                    .fill(isOpen ? p.greenRunning.swiftUIColor : p.textMuted.swiftUIColor.opacity(0.4))
-                    .frame(width: 5, height: 5)
+        } content: {
+            HStack(spacing: 9) {
                 Image(systemName: "arrow.triangle.branch")
-                    .font(.system(size: 10))
+                    .font(.system(size: 11, weight: .medium))
                     .foregroundColor(wt.isMain ? p.accent.swiftUIColor : p.textMuted.swiftUIColor)
+                    .frame(width: 16)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(wt.branch)
-                        .font(.system(size: 11, weight: isOpen ? .medium : .regular, design: .monospaced))
+                        .font(DS.ui(12.5, isOpen ? .medium : .regular))
                         .foregroundColor(isOpen ? p.textPrimary.swiftUIColor : p.textSecondary.swiftUIColor)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    Text(wt.isMain ? "\(Self.lastComponent(wt.path)) · main checkout" : Self.lastComponent(wt.path))
-                        .font(.system(size: 9.5, design: .monospaced))
+                    Text(Self.lastComponent(wt.path))
+                        .font(DS.ui(11))
                         .foregroundColor(p.textMuted.swiftUIColor)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
                 Spacer(minLength: 0)
+                if isOpen {
+                    Circle()
+                        .fill(p.greenRunning.swiftUIColor)
+                        .frame(width: 5, height: 5)
+                        .help("Open in this space")
+                }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .help(wt.isMain ? "\(wt.path) — main checkout" : wt.path)
         .contextMenu {
             Button("Open in New Tab") {
                 _ = store.createTab(in: store.state.activeSpaceID, cwd: wt.path, title: wt.branch)
@@ -380,27 +365,24 @@ public struct SidebarView: View {
 
     @ViewBuilder
     private func blueprintRow(_ bp: SplitBlueprint, palette p: ThemeEngine.Palette) -> some View {
-        Button {
+        HoverRow(palette: p) {
             _ = store.launchBlueprint(bp)
-        } label: {
-            HStack(spacing: 7) {
+        } content: {
+            HStack(spacing: 9) {
                 Image(systemName: "square.split.2x2")
-                    .font(.system(size: 10.5))
-                    .foregroundColor(p.accent.swiftUIColor)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(p.textMuted.swiftUIColor)
+                    .frame(width: 16)
                 Text(bp.name)
-                    .font(.system(size: 11.5))
+                    .font(DS.ui(12.5))
                     .foregroundColor(p.textSecondary.swiftUIColor)
                     .lineLimit(1)
                 Spacer(minLength: 4)
-                Text("\(bp.root.paneCount)p")
-                    .font(.system(size: 9.5, design: .monospaced))
+                Text(verbatim: "\(bp.root.paneCount) panes")
+                    .font(DS.ui(11))
                     .foregroundColor(p.textMuted.swiftUIColor)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .contextMenu {
             Button("Launch Blueprint") {
                 _ = store.launchBlueprint(bp)
@@ -467,15 +449,6 @@ public struct SidebarView: View {
             }
         }
     }
-
-    private func sectionHeader(_ title: String, palette: ThemeEngine.Palette) -> some View {
-        Text(title)
-            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-            .tracking(0.6)
-            .foregroundColor(palette.textMuted.swiftUIColor)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
-    }
 }
 
 private struct TabReorderDropDelegate: DropDelegate {
@@ -513,10 +486,71 @@ private struct TabReorderDropDelegate: DropDelegate {
     }
 }
 
+/// Row with PawKit hover fill and press squish; the whole row is the hit target.
+private struct HoverRow<Content: View>: View {
+    let palette: ThemeEngine.Palette
+    let action: () -> Void
+    @ViewBuilder let content: () -> Content
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            content()
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .frame(minHeight: 30)
+                .background(
+                    RoundedRectangle(cornerRadius: DS.radiusMedium, style: .continuous)
+                        .fill(hovering ? palette.surfaceHover.swiftUIColor : .clear)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableStyle(scale: 0.98))
+        .onHover { hovering = $0 }
+        .animation(DS.quickEase, value: hovering)
+    }
+}
+
+/// Arc-style "+ New Tab" row closing the tab list.
+private struct NewTabRow: View {
+    let palette: ThemeEngine.Palette
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 9) {
+                Image(systemName: "plus")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .frame(width: 16)
+                Text("New Tab")
+                    .font(DS.ui(13))
+                Spacer(minLength: 4)
+                if hovering {
+                    KeyCap(text: "⌘T", palette: palette)
+                        .transition(.opacity)
+                }
+            }
+            .foregroundColor(hovering ? palette.textSecondary.swiftUIColor : palette.textMuted.swiftUIColor)
+            .padding(.horizontal, 8)
+            .frame(height: 32)
+            .background(
+                RoundedRectangle(cornerRadius: DS.radiusMedium, style: .continuous)
+                    .fill(hovering ? palette.surfaceHover.swiftUIColor : .clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableStyle(scale: 0.98))
+        .onHover { hovering = $0 }
+        .animation(DS.quickEase, value: hovering)
+    }
+}
+
 private struct SidebarTabRow: View {
     let tab: WorkspaceTab
     @ObservedObject var store: WorkspaceStore
     let palette: ThemeEngine.Palette
+    let selectionNamespace: Namespace.ID
     var onRename: () -> Void
     var onClose: () -> Void
     var onSaveBlueprint: () -> Void
@@ -529,10 +563,6 @@ private struct SidebarTabRow: View {
 
     private var primaryPane: PaneMetadata? {
         store.primaryPane(of: tab)
-    }
-
-    private var splitCount: Int {
-        tab.rootNode.allLeafIDs.count
     }
 
     private var displayTitle: String {
@@ -563,8 +593,8 @@ private struct SidebarTabRow: View {
             default: break
             }
             if let topic = pane.agentTopic { parts.append(topic) }
-            if parts.isEmpty, let branch = pane.gitBranch, !branch.isEmpty { parts.append(branch) }
-            if !parts.isEmpty { return parts.joined(separator: " · ") }
+            if parts.isEmpty { parts.append(pane.agentCLI.displayName) }
+            return parts.joined(separator: " · ")
         }
         var parts: [String] = []
         if let branch = pane.gitBranch, !branch.isEmpty { parts.append(branch) }
@@ -574,14 +604,16 @@ private struct SidebarTabRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
+        VStack(alignment: .leading, spacing: 0) {
             mainRow
             if !nestedPanes.isEmpty {
                 let names = store.paneNames(in: tab)
-                ForEach(nestedPanes) { pane in
-                    nestedPaneRow(pane, name: names[pane.id] ?? pane.displayName)
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(nestedPanes) { pane in
+                        nestedPaneRow(pane, name: names[pane.id] ?? pane.displayName)
+                    }
                 }
-                .padding(.bottom, 2)
+                .padding(.bottom, 4)
             }
         }
     }
@@ -598,33 +630,30 @@ private struct SidebarTabRow: View {
         case .finished: detail = detail.isEmpty ? "Done" : "Done · \(detail)"
         default: break
         }
-        return HStack(spacing: 6) {
+        return HStack(spacing: 7) {
             Circle()
-                .fill(Self.dotColor(pane.activity, palette: palette))
-                .frame(width: 5, height: 5)
+                .fill(pane.activity.dotColor(palette))
+                .frame(width: 6, height: 6)
+                .frame(width: 16)
             Text(name)
-                .font(.system(size: 10.5, weight: isFocused ? .semibold : .regular))
+                .font(DS.ui(12, isFocused ? .semibold : .regular))
                 .foregroundColor(isFocused ? palette.textPrimary.swiftUIColor : palette.textSecondary.swiftUIColor)
                 .lineLimit(1)
                 .layoutPriority(1)
             if !detail.isEmpty {
                 Text(detail)
-                    .font(.system(size: 10.5))
+                    .font(DS.ui(12))
                     .foregroundColor(Self.detailColor(pane.activity, palette: palette))
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
         }
-        .padding(.leading, 26)
+        .padding(.leading, 8)
         .padding(.trailing, 8)
-        .padding(.vertical, 2)
+        .frame(height: 22)
         .contentShape(Rectangle())
         .onTapGesture { store.focusPane(pane.id) }
         .help("\(name) — \(WorkspaceStore.folderLabel(for: pane.cwd))")
-    }
-
-    static func dotColor(_ activity: PaneActivity, palette: ThemeEngine.Palette) -> Color {
-        activity.dotColor(palette)
     }
 
     static func detailColor(_ activity: PaneActivity, palette: ThemeEngine.Palette) -> Color {
@@ -636,35 +665,19 @@ private struct SidebarTabRow: View {
     }
 
     private var mainRow: some View {
-        HStack(spacing: 8) {
-            // Crisp 2px Arc / opencode-rune active accent pill
-            RoundedRectangle(cornerRadius: 1)
-                .fill(isSelected ? palette.accent.swiftUIColor : Color.clear)
-                .frame(width: 2, height: 16)
-
+        HStack(spacing: 9) {
             statusIndicator
+                .frame(width: 16)
 
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 5) {
-                    Text(displayTitle)
-                        .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
-                        .foregroundColor(isSelected ? palette.textPrimary.swiftUIColor : palette.textSecondary.swiftUIColor)
-                        .lineLimit(1)
-
-                    if nestedPanes.isEmpty, let agent = primaryPane?.agentCLI, agent != .none {
-                        Text(agent.rawValue)
-                            .font(.system(size: 9, weight: .semibold, design: .monospaced))
-                            .foregroundColor(palette.accent.swiftUIColor)
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 1)
-                            .background(palette.accent.swiftUIColor.opacity(0.15))
-                            .cornerRadius(3)
-                    }
-                }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(displayTitle)
+                    .font(DS.ui(13, isSelected ? .semibold : .regular))
+                    .foregroundColor(isSelected ? palette.textPrimary.swiftUIColor : palette.textSecondary.swiftUIColor)
+                    .lineLimit(1)
 
                 if let subtitle {
                     Text(subtitle)
-                        .font(.system(size: 10, design: .monospaced))
+                        .font(DS.ui(11.5))
                         .foregroundColor(nestedPanes.isEmpty ? Self.detailColor(primaryPane?.activity ?? .idle, palette: palette) : palette.textMuted.swiftUIColor)
                         .lineLimit(1)
                 }
@@ -672,54 +685,37 @@ private struct SidebarTabRow: View {
 
             Spacer(minLength: 4)
 
-            if splitCount > 1 && nestedPanes.isEmpty && !isHovered {
-                Text("\(splitCount)")
-                    .font(.system(size: 9.5, design: .monospaced))
-                    .foregroundColor(palette.textMuted.swiftUIColor)
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 1)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 3)
-                            .stroke(palette.hairlineBorder.swiftUIColor, lineWidth: 1)
-                    )
-            }
-
-            if isHovered {
-                Button {
-                    store.togglePin(tabID: tab.id)
-                } label: {
-                    Image(systemName: tab.isPinned ? "pin.slash" : "pin")
-                        .font(.system(size: 10))
-                        .foregroundColor(palette.textMuted.swiftUIColor)
+            if isHovered && !tab.isPinned {
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9.5, weight: .semibold))
                         .frame(width: 18, height: 18)
                 }
-                .buttonStyle(.plain)
-
-                if !tab.isPinned {
-                    Button(action: onClose) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 10))
-                            .foregroundColor(palette.textMuted.swiftUIColor)
-                            .frame(width: 18, height: 18)
-                    }
-                    .buttonStyle(.plain)
-                }
+                .buttonStyle(GhostButtonStyle(palette: palette, cornerRadius: 5))
+                .help("Close Tab")
+                .transition(.opacity)
             }
         }
-        .padding(.leading, 4)
-        .padding(.trailing, 8)
+        .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .background(
-            RoundedRectangle(cornerRadius: 7)
-                .fill(isSelected ? palette.surfaceSelected.swiftUIColor : (isHovered ? palette.surfaceHover.swiftUIColor.opacity(0.6) : Color.clear))
-        )
+        .frame(minHeight: 34)
+        .background {
+            if isSelected {
+                RoundedRectangle(cornerRadius: DS.radiusMedium, style: .continuous)
+                    .fill(palette.surfaceSelected.swiftUIColor)
+                    .matchedGeometryEffect(id: "tab-selection", in: selectionNamespace)
+            } else if isHovered {
+                RoundedRectangle(cornerRadius: DS.radiusMedium, style: .continuous)
+                    .fill(palette.surfaceHover.swiftUIColor)
+            }
+        }
         .contentShape(Rectangle())
         .onTapGesture {
-            store.selectTab(tab.id)
+            withAnimation(DS.spring) { store.selectTab(tab.id) }
         }
         .simultaneousGesture(TapGesture(count: 2).onEnded { onRename() })
         .onHover { hovering in
-            isHovered = hovering
+            withAnimation(DS.quickEase) { isHovered = hovering }
         }
         .help("Double-click to rename")
         .contextMenu {
@@ -741,30 +737,15 @@ private struct SidebarTabRow: View {
     @ViewBuilder
     private var statusIndicator: some View {
         switch activity {
-        case .waiting:
+        case .waiting, .finished, .working:
             Circle()
-                .fill(palette.amberWaiting.swiftUIColor)
+                .fill(activity.dotColor(palette))
                 .frame(width: 7, height: 7)
-                .shadow(color: palette.amberWaiting.swiftUIColor.opacity(0.8), radius: 3)
-                .frame(width: 12)
-                .help("Waiting for your input")
-        case .finished:
-            Circle()
-                .fill(palette.accent.swiftUIColor)
-                .frame(width: 7, height: 7)
-                .frame(width: 12)
-                .help("Finished while you were away")
-        case .working:
-            Circle()
-                .fill(palette.greenRunning.swiftUIColor)
-                .frame(width: 6, height: 6)
-                .frame(width: 12)
-                .help("Working")
+                .help(activity == .waiting ? "Waiting for your input" : activity == .finished ? "Finished while you were away" : "Working")
         case .busy, .idle:
-            Image(systemName: primaryPane?.agentCLI != AgentCLI.none ? "sparkle" : "terminal")
-                .font(.system(size: 10.5))
-                .foregroundColor(isSelected ? palette.accent.swiftUIColor : palette.textMuted.swiftUIColor)
-                .frame(width: 12)
+            Image(systemName: primaryPane?.agentCLI != AgentCLI.none ? "sparkle" : (tab.isPinned ? "pin" : "terminal"))
+                .font(.system(size: 11.5, weight: .regular))
+                .foregroundColor(isSelected ? palette.textSecondary.swiftUIColor : palette.textMuted.swiftUIColor)
         }
     }
 }

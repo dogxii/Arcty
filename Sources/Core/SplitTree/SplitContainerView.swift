@@ -215,7 +215,7 @@ final class PaneChromeView: NSView {
     var onRename: ((String) -> Void)?
     var onClose: ((String) -> Void)?
 
-    static let headerHeight: CGFloat = 24
+    static let headerHeight: CGFloat = 26
 
     override var mouseDownCanMoveWindow: Bool { false }
 
@@ -315,9 +315,7 @@ final class PaneChromeView: NSView {
     func setFocused(_ focused: Bool, inSplit: Bool, palette: ThemeEngine.Palette) {
         isFocusedPane = focused
         layer?.backgroundColor = palette.terminalBg.cgColor
-        let highlight = focused && inSplit
-        layer?.borderWidth = highlight ? 1.0 : 0.0
-        layer?.borderColor = highlight ? palette.focusBorder.cgColor : NSColor.clear.cgColor
+        layer?.borderWidth = 0
         // Fade unfocused splits toward the background so the active one stands out
         // (like Ghostty's unfocused-split-opacity).
         dimView.isHidden = focused || !inSplit
@@ -333,10 +331,10 @@ final class PaneChromeView: NSView {
             header.frame = NSRect(x: 0, y: bounds.maxY - h, width: bounds.width, height: h)
             content.size.height = max(0, content.height - h)
         }
-        // Comfortable breathing room so terminal text never touches borders or hairline dividers
-        let insetBounds = content.insetBy(dx: 8, dy: header == nil ? 6 : 4)
-        hostedView.frame = insetBounds.width > 16 && insetBounds.height > 16 ? insetBounds.integral : content
-        dimView.frame = content
+        // The surface fills the pane; breathing room comes from Ghostty's window-padding (Arcty
+        // ships a default), so background colors and images reach the edges.
+        hostedView.frame = content.integral
+        dimView.frame = bounds
         if let searchBar {
             let width = min(340, max(220, bounds.width - 24))
             searchBar.frame = NSRect(x: bounds.maxX - width - 12, y: content.maxY - 34 - 10, width: width, height: 34)
@@ -389,9 +387,9 @@ final class PaneHeaderView: NSView {
         layer?.addSublayer(dot)
         dot.cornerRadius = 3.5
 
-        nameLabel.font = .systemFont(ofSize: 11.5, weight: .semibold)
-        detailLabel.font = .systemFont(ofSize: 11.5)
-        locationLabel.font = .monospacedSystemFont(ofSize: 10.5, weight: .regular)
+        nameLabel.font = .systemFont(ofSize: 12, weight: .semibold)
+        detailLabel.font = .systemFont(ofSize: 12)
+        locationLabel.font = .systemFont(ofSize: 11)
         locationLabel.alignment = .right
         for label in [nameLabel, detailLabel, locationLabel] {
             label.lineBreakMode = .byTruncatingTail
@@ -423,7 +421,9 @@ final class PaneHeaderView: NSView {
         guard force || focused != self.focused else { return }
         self.focused = focused
         guard let info else { return }
-        layer?.backgroundColor = (focused ? palette.surfaceElevated : palette.terminalBg).cgColor
+        // Lift the focused header one gray step off the terminal; the others stay flush.
+        let lifted = palette.terminalBg.adjustedLightness(by: palette.isDark ? 0.035 : -0.035)
+        layer?.backgroundColor = (focused ? lifted : palette.terminalBg).cgColor
         bottomLine.backgroundColor = palette.hairlineBorder.cgColor
         nameLabel.textColor = focused ? palette.textPrimary : palette.textSecondary
         locationLabel.textColor = palette.textMuted
@@ -516,6 +516,11 @@ public final class HairlineDividerView: NSView {
     public var onDrag: ((String, NSPoint) -> Void)?
     public var onDragEnded: ((String) -> Void)?
     public var onDoubleClick: ((String) -> Void)?
+    /// Panel edges (sidebar / inspector) are drawn by the gray steps around the stage card; their
+    /// divider only lights up on hover or drag. Split dividers inside the stage stay visible.
+    public var showsIdleLine = true {
+        didSet { updateTheme(ThemeEngine.shared.palette) }
+    }
 
     public override var mouseDownCanMoveWindow: Bool { false }
 
@@ -539,7 +544,8 @@ public final class HairlineDividerView: NSView {
 
     public func updateTheme(_ palette: ThemeEngine.Palette) {
         let active = isHovered || isDragging
-        hairlineLayer.backgroundColor = (active ? palette.accent.withAlphaComponent(0.75) : palette.hairlineBorder).cgColor
+        let idle = showsIdleLine ? palette.hairlineBorder : NSColor.clear
+        hairlineLayer.backgroundColor = (active ? palette.accent.withAlphaComponent(0.75) : idle).cgColor
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layoutHairline(thickness: active ? 2.0 : 1.0)
@@ -577,6 +583,12 @@ public final class HairlineDividerView: NSView {
     }
 
     public override func mouseEntered(with event: NSEvent) {
+        // Tracking areas fire under overlays (Omnibar, sheets); only light up when we're on top.
+        if let content = window?.contentView,
+           let hit = content.hitTest(content.convert(event.locationInWindow, from: nil)),
+           hit !== self, !hit.isDescendant(of: self) {
+            return
+        }
         isHovered = true
         updateTheme(ThemeEngine.shared.palette)
     }
