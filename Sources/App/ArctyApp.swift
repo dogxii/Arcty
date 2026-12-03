@@ -58,8 +58,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             AgentMark.writeContactSheet(to: URL(fileURLWithPath: path))
         }
         // `ARCTY_DEBUG_LAUNCH="<command>"` opens a Claude tab running <command> (e.g. the fake agent).
+        // `ARCTY_DEBUG_AGENTS="agy,opencode"` opens a tab per agent (its real CLI).
         if let cmd = env["ARCTY_DEBUG_LAUNCH"], !cmd.isEmpty {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { controller.newAgentTab(.claude, command: cmd) }
+        }
+        for (i, name) in (env["ARCTY_DEBUG_AGENTS"] ?? "").split(separator: ",").enumerated() {
+            guard let agent = AgentCLI(rawValue: String(name)) else { continue }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 + Double(i)) { controller.newAgentTab(agent) }
         }
         if panels.contains("jump") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 14) { controller.jumpToAttention() }

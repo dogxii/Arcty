@@ -252,6 +252,7 @@ public final class GhosttyRuntime {
         case GHOSTTY_ACTION_SET_TITLE, GHOSTTY_ACTION_SET_TAB_TITLE:
             if let titlePtr = action.action.set_title.title, let paneID = surfaceView?.paneID {
                 let title = String(cString: titlePtr)
+                SignalTrace.log(paneID, "title", title)
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
                         AgentProcessMonitor.shared.titleChanged(paneID: paneID, raw: title)
@@ -264,6 +265,7 @@ public final class GhosttyRuntime {
             if let paneID = surfaceView?.paneID {
                 let state = action.action.progress_report.state
                 let active = state != GHOSTTY_PROGRESS_STATE_REMOVE
+                SignalTrace.log(paneID, "progress", "state=\(state.rawValue) value=\(action.action.progress_report.progress)")
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
                         AgentProcessMonitor.shared.progressChanged(paneID: paneID, active: active)
@@ -274,6 +276,7 @@ public final class GhosttyRuntime {
 
         case GHOSTTY_ACTION_RING_BELL:
             if let paneID = surfaceView?.paneID {
+                SignalTrace.log(paneID, "bell", "")
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
                         AgentProcessMonitor.shared.bell(paneID: paneID)
@@ -286,6 +289,7 @@ public final class GhosttyRuntime {
             let title = action.action.desktop_notification.title.map { String(cString: $0) } ?? ""
             let body = action.action.desktop_notification.body.map { String(cString: $0) } ?? ""
             let paneID = surfaceView?.paneID
+            SignalTrace.log(paneID ?? "-", "notify", "\(title) | \(body)")
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     AgentProcessMonitor.shared.desktopNotification(

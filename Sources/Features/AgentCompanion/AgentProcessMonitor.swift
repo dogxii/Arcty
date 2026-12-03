@@ -57,7 +57,13 @@ public final class AgentProcessMonitor {
         WorkspaceStore.shared.updateRuntime(paneID: paneID) { pane in
             if !text.isEmpty { pane.title = text }
             pane.titleBusy = busy
-            if busy != nil { pane.agentTitle = text }
+            if busy != nil {
+                pane.agentTitle = text
+            } else if pane.agentCLI != .none, pane.agentCLI != .claude, !TerminalTitle.isGeneric(text) {
+                // Other agents title the terminal with the session name (opencode) — a topic.
+                pane.agentTitle = text
+                pane.sessionTitle = nil
+            }
         }
         if busy == true {
             screenSignals[paneID] = ScreenSignals(waiting: false, busy: true)
@@ -123,6 +129,8 @@ public final class AgentProcessMonitor {
         let ports: [Int]
         let runningCommand: String?
         let screen: ScreenSignals?
+        /// From the agent's own session store (Antigravity, opencode).
+        var session: AgentSessionIndex.Info?
     }
 
     private func tick() {
@@ -166,12 +174,20 @@ public final class AgentProcessMonitor {
                 pane.gitBranch = report.branch
                 pane.listeningPorts = report.ports
                 pane.runningCommand = report.runningCommand
+                // Topic from the agent's session store, unless the terminal title already
+                // carries one (Claude's marked title, opencode's session title).
+                if let title = report.session?.title, pane.titleBusy == nil,
+                   pane.agentTitle == nil || pane.agentTitle == pane.sessionTitle {
+                    pane.agentTitle = title
+                    pane.sessionTitle = title
+                }
                 if pane.agentCLI != report.agent {
                     pane.agentCLI = report.agent
                     if report.agent == .none {
                         pane.titleBusy = nil
                         pane.progressBusy = nil
                         pane.agentTitle = nil
+                        pane.sessionTitle = nil
                         pane.needsAttention = false
                     }
                 }
@@ -326,6 +342,13 @@ public final class AgentProcessMonitor {
             if agent != .none {
                 screen = probe.knownBusy ? ScreenSignals(waiting: false, busy: true) : readScreenSignals(sessionName: probe.sessionName)
             }
+            // Conversations that started before this agent process belong to an earlier run.
+            let session = agentProcess.flatMap { process, agent in
+                AgentSessionIndex.info(agent: agent, cwd: probe.cwd, since: ProcessInspector.startTime(of: process.pid))
+            }
+            if session?.busy == true, screen?.waiting != true {
+                screen = ScreenSignals(waiting: false, busy: true)
+            }
             return PaneReport(
                 paneID: probe.paneID,
                 sessionName: probe.sessionName,
@@ -334,7 +357,8 @@ public final class AgentProcessMonitor {
                 agent: agent,
                 ports: ports.sorted(),
                 runningCommand: foreground,
-                screen: screen
+                screen: screen,
+                session: session
             )
         }
     }
@@ -387,7 +411,16 @@ public final class AgentProcessMonitor {
         "press enter to confirm",
         "yes, allow",
         "approve this",
-        "waiting for approval"
+        "waiting for approval",
+        // Antigravity
+        "run this command?",
+        "allow creation of this file?",
+        "allow calling this tool?",
+        "allow access to this url?",
+        "allow remote debugging?",
+        "do you trust the contents of this project",
+        // opencode
+        "permission required"
     ]
 
     private nonisolated static let busySignals = [
@@ -490,5 +523,30 @@ enum GitHead {
             return String(head.dropFirst("ref: refs/heads/".count))
         }
         return String(head.prefix(7)) // detached HEAD
+    }
+}
+
+/// Dev aid: `ARCTY_TRACE_SIGNALS=1` (non-default profile only) appends every title / progress /
+/// bell / notification a pane emits to `<support dir>/signals.log`, to learn how a new agent CLI
+/// reports its state.
+enum SignalTrace {
+    private static let url: URL? = {
+        guard AppProfile.name != nil, ProcessInfo.processInfo.environment["ARCTY_TRACE_SIGNALS"] == "1" else { return nil }
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent(AppProfile.supportDirectoryName)
+            .appendingPathComponent("signals.log")
+    }()
+    private static let queue = DispatchQueue(label: "arcty.signaltrace")
+
+    static func log(_ paneID: String, _ kind: String, _ value: String) {
+        guard let url else { return }
+        let line = "\(ISO8601DateFormatter().string(from: Date())) \(paneID.prefix(8)) \(kind) \(value.debugDescription)\n"
+        queue.async {
+            if let h = try? FileHandle(forWritingTo: url) {
+                h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close()
+            } else {
+                try? Data(line.utf8).write(to: url)
+            }
+        }
     }
 }

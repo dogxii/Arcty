@@ -90,6 +90,9 @@ public struct PaneMetadata: Codable, Equatable, Identifiable, Sendable {
     public var titleBusy: Bool?
     /// OSC 9;4 progress report state (true while a progress bar is shown).
     public var progressBusy: Bool?
+    /// Topic taken from the agent's session store (Antigravity / opencode), kept apart so a title
+    /// from the terminal can override it.
+    public var sessionTitle: String?
 
     private enum CodingKeys: String, CodingKey {
         case id, zmxSessionName, title, cwd, gitBranch, agentCLI, lastActiveAt, initialCommand
@@ -143,8 +146,7 @@ public struct PaneMetadata: Codable, Equatable, Identifiable, Sendable {
     /// Agent topic worth showing: the title minus generic defaults ("Claude Code", shell paths…).
     public var agentTopic: String? {
         guard agentCLI != .none, let t = agentTitle?.trimmingCharacters(in: .whitespaces) else { return nil }
-        let generic: Set<String> = ["", "claude", "claude code", "codex", "opencode", agentCLI.rawValue]
-        return generic.contains(t.lowercased()) ? nil : t
+        return TerminalTitle.isGeneric(t) || t.lowercased() == agentCLI.rawValue ? nil : t
     }
 
     /// Short name identifying the pane: user's name, else the agent, else the running job, else the folder.
@@ -165,6 +167,20 @@ public struct PaneMetadata: Codable, Equatable, Identifiable, Sendable {
 
 /// Parses terminal titles that carry an agent status mark.
 public enum TerminalTitle {
+    /// Titles that say nothing about the task: an agent's own name, a shell's user@host:path or a
+    /// bare path, opencode's "New session - <date>".
+    public static func isGeneric(_ text: String) -> Bool {
+        let t = text.trimmingCharacters(in: .whitespaces).lowercased()
+        if t.isEmpty || t.hasPrefix("/") || t.hasPrefix("~") || t.hasPrefix("new session") { return true }
+        if let at = t.firstIndex(of: "@"), t[at...].contains(":") { return true }
+        let names: Set<String> = [
+            "claude", "claude code", "codex", "openai codex", "opencode", "agy", "antigravity", "antigravity cli",
+            "gemini", "gemini cli", "copilot", "github copilot", "cursor", "cursor agent", "cursor-agent", "amp",
+            "zsh", "bash", "fish", "sh", "-zsh", "-bash"
+        ]
+        return names.contains(t)
+    }
+
     /// Claude Code 2.x: "◐ topic"/"◑ topic" alternating while busy, "✳ topic" at rest.
     /// Older versions and other TUIs animate braille spinners (⠋⠙⠹…) while busy.
     public static func parse(_ raw: String) -> (text: String, busy: Bool?) {
