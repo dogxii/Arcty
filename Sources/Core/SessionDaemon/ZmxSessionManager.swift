@@ -40,8 +40,7 @@ public final class ZmxSessionManager: Sendable {
         let sanitized = paneID
             .lowercased()
             .replacingOccurrences(of: "[^a-z0-9_-]", with: "", options: .regularExpression)
-        let prefix = sanitized.hasPrefix("arcty-") ? "" : "arcty-"
-        return prefix + String(sanitized.prefix(24))
+        return AppProfile.sessionPrefix + String(sanitized.prefix(24))
     }
 
     /// Builds the shell-escaped attach command passed into `ghostty_surface_config_s.command`.
@@ -74,7 +73,19 @@ public final class ZmxSessionManager: Sendable {
             .map { ZmxSessionInfo(name: $0, rawLine: $0) }
     }
 
-    /// Sends raw bytes to a live zmx session (used by Cmd+E Prompt Composer & Diff `@file#L10-20` injection).
+    /// PID of the process a session runs (the shell), from `zmx list`.
+    public func sessionPID(_ sessionName: String) -> pid_t? {
+        guard let output = runZmx(arguments: ["list"]) else { return nil }
+        for line in output.split(whereSeparator: \.isNewline) {
+            let fields = line.split(whereSeparator: \.isWhitespace)
+            guard fields.contains(where: { $0 == "name=\(sessionName)" }),
+                  let pidField = fields.first(where: { $0.hasPrefix("pid=") }) else { continue }
+            return pid_t(pidField.dropFirst(4))
+        }
+        return nil
+    }
+
+    /// Sends raw bytes to a live zmx session (used by Diff `@file#L10-20` injection).
     @discardableResult
     public func sendText(_ text: String, to sessionName: String, bracketedPaste: Bool = false) -> Bool {
         guard let zmx = executablePath else { return false }
@@ -102,20 +113,23 @@ public final class ZmxSessionManager: Sendable {
     }
 
     /// Reads the current screen snapshot of a sleeping background session WITHOUT creating a GPU surface!
-    public func captureScreen(sessionName: String, scrollbackLines: Int = 0) -> String? {
+    /// `vt: true` keeps SGR colors (for Arcty Remote).
+    public func captureScreen(sessionName: String, scrollbackLines: Int = 0, vt: Bool = false) -> String? {
         var args = ["history", sessionName, "--screen"]
+        if vt { args.insert("--vt", at: 2) }
         if scrollbackLines > 0 {
             args.append(contentsOf: ["--scrollback", "\(scrollbackLines)"])
         }
         return runZmx(arguments: args)
     }
 
-    /// Permanently kills a zmx session (invoked after Cmd+Shift+T trash TTL expires or on explicit purge).
-    @discardableResult
-    public func killSession(_ sessionName: String, force: Bool = false) -> Bool {
-        var args = ["kill", sessionName]
-        if force { args.append("--force") }
-        return runZmx(arguments: args) != nil
+    /// Permanently kills a zmx session (closing a split, trash TTL expiry, or an explicit purge).
+    /// Runs in the background: spawning zmx must never stall the main thread on Cmd+W.
+    public func killSession(_ sessionName: String, force: Bool = false) {
+        let args = force ? ["kill", sessionName, "--force"] : ["kill", sessionName]
+        DispatchQueue.global(qos: .utility).async {
+            _ = self.runZmx(arguments: args)
+        }
     }
 
     private func runZmx(arguments: [String]) -> String? {

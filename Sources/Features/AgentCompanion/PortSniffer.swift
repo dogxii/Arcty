@@ -37,6 +37,16 @@ public enum PortSniffer {
         kill(pid, SIGTERM)
     }
 
+    /// Sends SIGTERM to whatever currently listens on `port` (looked up fresh, so a stale PID
+    /// from the last poll can never hit an unrelated process).
+    public static func stopListener(onPort port: Int) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            for info in listLocalDevPorts() where info.port == port {
+                killProcess(pid: info.pid)
+            }
+        }
+    }
+
     private static func parseLsofFieldOutput(_ text: String) -> [ListeningPortInfo] {
         var results: [ListeningPortInfo] = []
         var seen = Set<String>()

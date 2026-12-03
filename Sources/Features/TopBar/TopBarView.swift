@@ -1,15 +1,15 @@
+import AppKit
 import SwiftUI
 
 @MainActor
 public final class TopBarUIState: ObservableObject {
-    @Published public var isComposerVisible: Bool = false
     public init() {}
 }
 
-/// Sleek 38px unified top chrome bar (opencode-rune × Arc aesthetic).
-/// - Leaves clean 78px safe zone on the left for macOS traffic lights even when sidebar is collapsed
-/// - Centered Omnibar trigger pill (Cmd+L)
-/// - Crisp right-side split, composer, and review inspector toggles
+/// 38 px unified title bar. Transparent so the space tint shows through.
+/// - Left: traffic lights, sidebar toggle, search (⌘L)
+/// - Center: the focused pane's agent, folder, branch and dev-server ports
+/// - Right: agents that need you, split / inspector toggles
 public struct TopBarView: View {
     @ObservedObject var store: WorkspaceStore
     @ObservedObject var theme: ThemeEngine
@@ -19,8 +19,31 @@ public struct TopBarView: View {
     public var onOpenOmnibar: () -> Void
     public var onSplitHorizontal: () -> Void
     public var onSplitVertical: () -> Void
-    public var onToggleComposer: () -> Void
     public var onToggleInspector: () -> Void
+    public var onJumpToAttention: () -> Void = {}
+
+    /// Panes outside the current tab whose agent waits for input or finished unseen, waiting first.
+    private var attentionPanes: [PaneMetadata] {
+        let visible = store.visiblePaneIDs
+        return store.state.panes.values
+            .filter { !visible.contains($0.id) && ($0.activity == .waiting || $0.activity == .finished) }
+            .sorted { a, b in
+                if (a.activity == .waiting) != (b.activity == .waiting) { return a.activity == .waiting }
+                return a.lastActiveAt > b.lastActiveAt
+            }
+    }
+
+    private static func attentionLabel(_ panes: [PaneMetadata]) -> String {
+        guard let first = panes.first else { return "" }
+        if panes.count == 1 {
+            let name = first.customName ?? first.agentCLI.displayName
+            return first.activity == .waiting ? "\(name) needs you" : "\(name) is done"
+        }
+        return panes.contains(where: { $0.activity == .waiting }) ? "\(panes.count) agents need you" : "\(panes.count) agents are done"
+    }
+
+    /// In full screen the traffic lights are hidden, so their gap goes too.
+    @State private var isFullScreen = false
 
     public init(
         store: WorkspaceStore = .shared,
@@ -30,7 +53,6 @@ public struct TopBarView: View {
         onOpenOmnibar: @escaping () -> Void,
         onSplitHorizontal: @escaping () -> Void,
         onSplitVertical: @escaping () -> Void,
-        onToggleComposer: @escaping () -> Void,
         onToggleInspector: @escaping () -> Void
     ) {
         self.store = store
@@ -40,12 +62,18 @@ public struct TopBarView: View {
         self.onOpenOmnibar = onOpenOmnibar
         self.onSplitHorizontal = onSplitHorizontal
         self.onSplitVertical = onSplitVertical
-        self.onToggleComposer = onToggleComposer
         self.onToggleInspector = onToggleInspector
     }
 
     private var activePane: PaneMetadata? {
         store.focusedTerminalPane()
+    }
+
+    /// Dev-server ports opened by any pane of the active tab.
+    private var activeTabPorts: [Int] {
+        guard let tab = store.activeTab else { return [] }
+        let ports = tab.rootNode.allTerminalPaneIDs.flatMap { store.state.panes[$0]?.listeningPorts ?? [] }
+        return Array(Set(ports)).sorted()
     }
 
     private var activeFolderLabel: String {
@@ -57,124 +85,134 @@ public struct TopBarView: View {
 
     public var body: some View {
         let p = theme.palette
+        let attention = attentionPanes
         ZStack {
-            // Centered Omnibar pill (true horizontal center regardless of left/right content width)
-            Button(action: onOpenOmnibar) {
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 10.5))
-                    Text("Jump to tab, path, worktree…")
-                        .font(.system(size: 11, design: .monospaced))
-                        .lineLimit(1)
-                    Spacer(minLength: 8)
-                    Text("⌘L")
-                        .font(.system(size: 9.5, design: .monospaced))
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1.5)
-                        .background(p.surfaceBase.swiftUIColor.opacity(0.85))
-                        .cornerRadius(3.5)
+            // Where you are, centered like a window title: agent · folder · branch · ports.
+            HStack(spacing: DS.Space.md) {
+                Text(activeFolderLabel)
+                    .font(DS.ui(DS.Text.body, .semibold))
+                    .foregroundColor(p.textPrimary.swiftUIColor)
+                    .lineLimit(1)
+                if let branch = activePane?.gitBranch, !branch.isEmpty {
+                    HStack(spacing: DS.Space.xs) {
+                        Image(systemName: "arrow.triangle.branch")
+                            .font(.system(size: 10, weight: .medium))
+                        Text(branch)
+                            .font(DS.ui(DS.Text.small))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    .foregroundColor(p.textSecondary.swiftUIColor)
+                    .frame(maxWidth: 180, alignment: .leading)
+                    .fixedSize(horizontal: true, vertical: false)
                 }
-                .foregroundColor(p.textSecondary.swiftUIColor)
-                .padding(.horizontal, 10)
-                .frame(width: 316, height: 24)
-                .background(p.surfaceHover.swiftUIColor.opacity(0.55))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6)
-                        .stroke(p.hairlineBorder.swiftUIColor, lineWidth: 1)
-                )
-                .cornerRadius(6)
+                ForEach(activeTabPorts.prefix(3), id: \.self) { port in
+                    PortPill(port: port, palette: p)
+                }
             }
-            .buttonStyle(.plain)
+            .frame(maxWidth: 520)
 
-            HStack(spacing: 8) {
-                // Safe inset for macOS traffic lights (centered at y=19 in 38px unifiedCompact titlebar)
-                Spacer().frame(width: 72)
+            HStack(spacing: DS.Space.xs) {
+                // Room for the traffic lights (centered at y=19 in the 38 px unified titlebar).
+                Spacer().frame(width: isFullScreen ? DS.Space.md : 76)
 
                 TopBarIconButton(
                     systemName: "sidebar.left",
-                    isActive: store.state.sidebarVisible,
+                    isActive: false,
                     palette: p,
-                    helpText: "Toggle Sidebar (⌘B)",
+                    helpText: store.state.sidebarVisible ? "Hide Sidebar (⌘B)" : "Show Sidebar (⌘B)",
+                    accessibilityName: "Sidebar",
+                    isToggle: true,
+                    isOn: store.state.sidebarVisible,
                     action: onToggleSidebar
                 )
+                TopBarIconButton(
+                    systemName: "magnifyingglass",
+                    isActive: false,
+                    palette: p,
+                    helpText: "Search tabs, agents and commands (⌘L)",
+                    accessibilityName: "Omnibar",
+                    action: onOpenOmnibar
+                )
 
-                // Current directory & git branch pill
-                HStack(spacing: 6) {
-                    Text(activeFolderLabel)
-                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-                        .foregroundColor(p.textPrimary.swiftUIColor)
-                        .lineLimit(1)
+                Spacer(minLength: DS.Space.lg)
 
-                    if let branch = activePane?.gitBranch, !branch.isEmpty {
-                        HStack(spacing: 3) {
-                            Image(systemName: "arrow.triangle.branch")
-                                .font(.system(size: 9))
-                            Text(branch)
-                                .font(.system(size: 10.5, design: .monospaced))
+                // Agents elsewhere that wait for you or finished unseen; click cycles to them (⌘J).
+                if !attention.isEmpty {
+                    let waiting = attention.contains { $0.activity == .waiting }
+                    let tint = waiting ? p.amberWaiting : p.accent
+                    Button(action: onJumpToAttention) {
+                        HStack(spacing: DS.Space.md) {
+                            HStack(spacing: -5) {
+                                ForEach(Array(attention.prefix(3).enumerated()), id: \.element.id) { idx, pane in
+                                    AgentGlyph(agent: pane.agentCLI, size: 16)
+                                        .padding(DS.Space.xxs)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: DS.radiusSmall, style: .continuous)
+                                                .fill(p.surfaceBase.swiftUIColor)
+                                        )
+                                        .zIndex(Double(10 - idx))
+                                }
+                            }
+                            Text(verbatim: Self.attentionLabel(attention))
+                                .font(DS.ui(DS.Text.small, .medium))
+                                .foregroundColor(tint.swiftUIColor)
                         }
-                        .foregroundColor(p.textSecondary.swiftUIColor)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(p.surfaceHover.swiftUIColor.opacity(0.8))
-                        .cornerRadius(4)
+                        .padding(.leading, DS.Space.xs)
+                        .padding(.trailing, DS.Space.lg)
+                        .frame(height: 28)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(tint.withAlphaComponent(p.isDark ? 0.14 : 0.12).swiftUIColor)
+                        )
                     }
-
-                    if let agent = activePane?.agentCLI, agent != .none {
-                        HStack(spacing: 4) {
-                            Circle()
-                                .fill(activePane?.agentState == .waitingForInput ? p.amberWaiting.swiftUIColor : p.greenRunning.swiftUIColor)
-                                .frame(width: 5, height: 5)
-                            Text(agent.rawValue)
-                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                        }
-                        .foregroundColor(p.accent.swiftUIColor)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(p.accent.swiftUIColor.opacity(0.14))
-                        .cornerRadius(4)
-                    }
+                    .buttonStyle(PressableStyle())
+                    .help("Go to the agent that needs you (⌘J)")
+                    .accessibilityLabel(Self.attentionLabel(attention))
+                    .accessibilityHint("Goes to the agent")
+                    .transition(.scale(scale: 0.85).combined(with: .opacity))
+                    .padding(.trailing, DS.Space.sm)
                 }
 
-                Spacer(minLength: 12)
-
-                // Right utility actions
-                HStack(spacing: 4) {
-                    TopBarIconButton(
-                        systemName: "rectangle.split.2x1",
-                        isActive: false,
-                        palette: p,
-                        helpText: "Split Right (⌘D)",
-                        action: onSplitHorizontal
-                    )
-                    TopBarIconButton(
-                        systemName: "rectangle.split.1x2",
-                        isActive: false,
-                        palette: p,
-                        helpText: "Split Down (⇧⌘D)",
-                        action: onSplitVertical
-                    )
-                    TopBarIconButton(
-                        systemName: "text.bubble",
-                        isActive: uiState.isComposerVisible,
-                        palette: p,
-                        helpText: "Multi-line Prompt Composer (⌘E)",
-                        action: onToggleComposer
-                    )
-                    TopBarIconButton(
-                        systemName: "sidebar.right",
-                        isActive: store.state.inspectorVisible,
-                        palette: p,
-                        helpText: "Git Diff & Artifact Inspector (⌘\\)",
-                        action: onToggleInspector
-                    )
-                }
-                .padding(.trailing, 10)
+                TopBarIconButton(
+                    systemName: "rectangle.split.2x1",
+                    isActive: false,
+                    palette: p,
+                    helpText: "Split Right (⌘D)",
+                    accessibilityName: "Split Right",
+                    action: onSplitHorizontal
+                )
+                TopBarIconButton(
+                    systemName: "rectangle.split.1x2",
+                    isActive: false,
+                    palette: p,
+                    helpText: "Split Down (⇧⌘D)",
+                    accessibilityName: "Split Down",
+                    action: onSplitVertical
+                )
+                TopBarIconButton(
+                    systemName: "sidebar.right",
+                    isActive: store.state.inspectorVisible,
+                    palette: p,
+                    helpText: store.state.inspectorVisible ? "Hide Inspector (⌘\\)" : "Show Inspector (⌘\\)",
+                    accessibilityName: "Inspector",
+                    isToggle: true,
+                    isOn: store.state.inspectorVisible,
+                    action: onToggleInspector
+                )
+                Spacer().frame(width: DS.Space.md)
             }
+            .animation(DS.spring, value: attention.map(\.id))
         }
         .frame(maxWidth: .infinity)
         .frame(height: 38)
-        .background(p.surfaceTopbar.swiftUIColor)
         .ignoresSafeArea()
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willEnterFullScreenNotification)) { _ in
+            isFullScreen = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willExitFullScreenNotification)) { _ in
+            isFullScreen = false
+        }
     }
 }
 
@@ -183,24 +221,78 @@ private struct TopBarIconButton: View {
     let isActive: Bool
     let palette: ThemeEngine.Palette
     let helpText: String
+    /// What VoiceOver calls it (not the SF Symbol name).
+    let accessibilityName: String
+    var isToggle = false
+    var isOn = false
     let action: () -> Void
-
-    @State private var hovered = false
 
     var body: some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundColor(isActive ? palette.accent.swiftUIColor : (hovered ? palette.textPrimary.swiftUIColor : palette.textSecondary.swiftUIColor))
-                .frame(width: 26, height: 24)
-                .background(
-                    RoundedRectangle(cornerRadius: 5)
-                        .fill(isActive ? palette.accent.swiftUIColor.opacity(0.14) : (hovered ? palette.surfaceHover.swiftUIColor : Color.clear))
-                )
-                .contentShape(Rectangle())
+                .font(.system(size: 12.5, weight: .regular))
+                .frame(width: 28, height: 28)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(GhostButtonStyle(palette: palette, isActive: isActive))
         .help(helpText)
-        .onHover { hovered = $0 }
+        .accessibilityLabel(accessibilityName)
+        .accessibilityValue(isToggle ? (isOn ? "On" : "Off") : "")
+    }
+}
+
+/// `● :5173` — click opens http://localhost:<port>; right-click to copy the URL or stop the server.
+private struct PortPill: View {
+    let port: Int
+    let palette: ThemeEngine.Palette
+
+    private func confirmStop() {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Stop the Server on Port \(port)?"
+        alert.informativeText = "The process listening on :\(port) will be ended."
+        alert.addButton(withTitle: "Stop Server").hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+        let port = port
+        let done: (NSApplication.ModalResponse) -> Void = { response in
+            if response == .alertFirstButtonReturn { PortSniffer.stopListener(onPort: port) }
+        }
+        if let window = NSApp.keyWindow {
+            alert.beginSheetModal(for: window, completionHandler: done)
+        } else {
+            done(alert.runModal())
+        }
+    }
+
+    private var url: URL? { URL.localhost(port: port) }
+
+    var body: some View {
+        Button {
+            if let url { NSWorkspace.shared.open(url) }
+        } label: {
+            HStack(spacing: DS.Space.xs) {
+                Circle()
+                    .fill(palette.greenRunning.swiftUIColor)
+                    .frame(width: 5, height: 5)
+                Text(verbatim: ":\(port)")
+                    .font(DS.ui(DS.Text.small, .medium).monospacedDigit())
+            }
+            .padding(.horizontal, DS.Space.sm)
+            .frame(height: 24)
+        }
+        .buttonStyle(GhostButtonStyle(palette: palette))
+        .help("Open http://localhost:\(port) · Right-click for more")
+        .contextMenu {
+            Button("Open in Browser") {
+                if let url { NSWorkspace.shared.open(url) }
+            }
+            Button("Copy URL") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString("http://localhost:\(port)", forType: .string)
+            }
+            Divider()
+            Button("Stop Server on :\(port)…", role: .destructive) {
+                confirmStop()
+            }
+        }
     }
 }

@@ -9,6 +9,9 @@ let package = Package(
     products: [
         .executable(name: "Arcty", targets: ["Arcty"])
     ],
+    dependencies: [
+        .package(path: "RemoteKit")
+    ],
     targets: [
         .binaryTarget(
             name: "GhosttyKit",
@@ -16,7 +19,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "Arcty",
-            dependencies: ["GhosttyKit"],
+            dependencies: ["GhosttyKit", .product(name: "ArctyRemoteKit", package: "RemoteKit")],
             path: "Sources",
             linkerSettings: [
                 .linkedFramework("AppKit"),
@@ -28,6 +31,9 @@ let package = Package(
                 .linkedFramework("PDFKit"),
                 .linkedFramework("UserNotifications"),
                 .linkedFramework("UniformTypeIdentifiers"),
+                .linkedFramework("Network"),
+                .linkedFramework("CoreImage"),
+                .linkedFramework("SystemConfiguration"),
                 .linkedLibrary("c++")
             ]
         )

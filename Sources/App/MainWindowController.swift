@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Main macOS window orchestrating Arcty's opencode-rune × Arc layout:
 /// [ 38px Unified Draggable TopBar (Traffic lights + Branch + Omnibar + Splits + Inspector) ]
-/// [ Left Sidebar (resizable 170..380px, Cmd+B) ] | [ Center SplitContainer + Optional Cmd+E Composer ] | [ Right Inspector (resizable 280..720px, Cmd+\) ]
+/// [ Left Sidebar (resizable 170..380px, Cmd+B) ] | [ Center SplitContainer ] | [ Right Inspector (resizable 280..720px, Cmd+\) ]
 @MainActor
 public final class MainWindowController: NSWindowController {
     private let store = WorkspaceStore.shared
@@ -35,15 +35,20 @@ public final class MainWindowController: NSWindowController {
     private var sidebarHost: NSHostingView<SidebarView>!
     private let leftDivider = HairlineDividerView(splitID: "sidebar", axis: .horizontal)
     private let centerContainer = NSView()
+    /// Soft card shadow behind the terminal stage (the stage itself clips its corners).
+    private let stageShadow = NSView()
+    /// Arc-style wash of the active space's color behind the chrome.
+    private let spaceTint = CAGradientLayer()
+    private let spaceTintView = NSView()
+    private var lastSpaceTintKey: String?
     private let splitContainer = SplitContainerView()
-    private var composerHost: NSHostingView<PromptComposerView>?
     private let rightDivider = HairlineDividerView(splitID: "inspector", axis: .horizontal)
     private var inspectorHost: NSHostingView<InspectorDrawerView>?
     private var omnibarBackdrop: DismissibleBackdropView?
 
     private var cancellables: Set<AnyCancellable> = []
-    private var composerDraft: String = ""
-    private var isComposerVisible: Bool = false
+    private var lastRenderKey: RenderKey?
+    private var lastPanelKey: PanelKey?
     private var isOmnibarVisible: Bool = false
 
     private let topBarHeight: CGFloat = 38
@@ -69,9 +74,11 @@ public final class MainWindowController: NSWindowController {
         win.isMovableByWindowBackground = false
         win.minSize = NSSize(width: 760, height: 500)
         win.tabbingMode = .disallowed
-        if !win.setFrameAutosaveName("ArctyMainWindow") {
-            win.center()
-        }
+        // Closing it with Settings still open keeps the app running; the Dock brings it back.
+        win.isReleasedWhenClosed = false
+        // Centered on first launch; a saved frame (autosave) replaces this afterwards.
+        win.center()
+        win.setFrameAutosaveName("ArctyMainWindow")
 
         super.init(window: win)
         setupHierarchy()
@@ -93,7 +100,7 @@ public final class MainWindowController: NSWindowController {
         window.contentView = rootView
 
         // Unified TopBar
-        let topBar = TopBarView(
+        var topBar = TopBarView(
             store: store,
             theme: theme,
             uiState: topBarUIState,
@@ -101,9 +108,9 @@ public final class MainWindowController: NSWindowController {
             onOpenOmnibar: { [weak self] in self?.toggleOmnibar() },
             onSplitHorizontal: { [weak self] in self?.splitHorizontal() },
             onSplitVertical: { [weak self] in self?.splitVertical() },
-            onToggleComposer: { [weak self] in self?.toggleComposer() },
             onToggleInspector: { [weak self] in self?.toggleInspector() }
         )
+        topBar.onJumpToAttention = { [weak self] in self?.jumpToAttention() }
         topBarHost = NSHostingView(rootView: topBar)
         topBarHost.safeAreaRegions = []
         rootView.addSubview(topBarHost)
@@ -112,12 +119,15 @@ public final class MainWindowController: NSWindowController {
         rootView.addSubview(topHairline)
 
         // Sidebar
-        let sidebar = SidebarView(
+        var sidebar = SidebarView(
             store: store,
             theme: theme,
             onNewTab: { [weak self] in self?.newTab() },
             onCreateSpace: { [weak self] in self?.promptCreateSpace() },
             onRenameSpace: { [weak self] spaceID in self?.promptRenameSpace(spaceID) },
+            onDeleteSpace: { [weak self] spaceID in self?.promptDeleteSpace(spaceID) },
+            onRenameTab: { [weak self] tabID in self?.promptRenameTab(tabID) },
+            onCloseTab: { [weak self] tabID in self?.closeTab(tabID) },
             onSaveBlueprint: { [weak self] tabID in self?.promptSaveBlueprint(tabID) },
             onCreateWorktree: { [weak self] repoRoot in self?.promptCreateWorktree(repoRoot: repoRoot) },
             onRemoveWorktree: { [weak self] repoRoot, wt in self?.promptRemoveWorktree(repoRoot: repoRoot, worktree: wt) },
@@ -126,11 +136,20 @@ public final class MainWindowController: NSWindowController {
                 _ = self.store.splitFocusedPane(axis: .horizontal, cwd: dir)
             }
         )
+        sidebar.onNewAgentTab = { [weak self] agent in self?.newAgentTab(agent) }
         sidebarHost = NSHostingView(rootView: sidebar)
         rootView.addSubview(sidebarHost)
 
-        // Center stage
+        // Center stage: the terminal sits on the chrome as a rounded card (Arc-style).
+        leftDivider.showsIdleLine = false
+        rightDivider.showsIdleLine = false
+        stageShadow.wantsLayer = true
+        rootView.addSubview(stageShadow)
         centerContainer.wantsLayer = true
+        centerContainer.layer?.cornerRadius = 10
+        centerContainer.layer?.cornerCurve = .continuous
+        centerContainer.layer?.masksToBounds = true
+        centerContainer.layer?.borderWidth = 0.5
         rootView.addSubview(centerContainer)
         centerContainer.addSubview(splitContainer)
 
@@ -142,6 +161,14 @@ public final class MainWindowController: NSWindowController {
             guard let self, let tabID = self.store.state.activeTabID else { return }
             self.store.setFocusedLeaf(leafID, in: tabID)
             self.focusActiveTerminal()
+        }
+        splitContainer.onRenameLeaf = { [weak self] leafID in
+            self?.promptRenamePane(leafID: leafID)
+        }
+        splitContainer.onCloseLeaf = { [weak self] leafID in
+            guard let self, let tabID = self.store.state.activeTabID else { return }
+            self.store.setFocusedLeaf(leafID, in: tabID)
+            self.closeActiveTab()
         }
 
         // Draggable Left Sidebar Divider (added above sidebar & center so its 9px hit strip catches pointer cleanly!)
@@ -203,27 +230,59 @@ public final class MainWindowController: NSWindowController {
             }
         }
 
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.markVisiblePanesSeen()
+            }
+        }
+
         GhosttyRuntime.shared.onSurfaceRequestedSplit = { [weak self] _, axis in
             self?.splitFocused(axis: axis)
         }
         GhosttyRuntime.shared.onSurfaceRequestedNewTab = { [weak self] in
             self?.newTab()
         }
+        GhosttyRuntime.shared.onWindowCommand = { [weak self] command in
+            guard let self else { return }
+            switch command {
+            case .toggleFullscreen:
+                self.window?.toggleFullScreen(nil)
+            case .closeTab:
+                self.closeActiveTab()
+            case .focusSplit(let delta):
+                self.store.cycleFocusedLeaf(delta: delta)
+            }
+        }
         GhosttyRuntime.shared.onOpenLocalFile = { [weak self] url, _ in
             guard let self else { return }
-            self.store.openFileInPreview(url)
+            self.store.revealInFiles(url)
             self.syncInspectorVisibility()
             self.layoutZones()
         }
+    }
+
+    /// What the center split view depends on. Pane metadata (titles, cwd, agent status, ports)
+    /// changes constantly and must not rebuild the split tree or move keyboard focus.
+    private struct RenderKey: Equatable {
+        let tabID: String?
+        let root: SplitNode?
+        let focusedLeafID: String?
+    }
+
+    private struct PanelKey: Equatable {
+        let sidebarVisible: Bool
+        let inspectorVisible: Bool
     }
 
     private func bindState() {
         store.$state
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
-                self?.syncInspectorVisibility()
-                self?.renderActiveTab()
-                self?.layoutZones()
+                self?.stateDidChange()
             }
             .store(in: &cancellables)
 
@@ -233,6 +292,30 @@ public final class MainWindowController: NSWindowController {
                 self?.applyTheme()
             }
             .store(in: &cancellables)
+
+        // objectWillChange fires before the value is stored: apply on the next turn.
+        ArctySettings.shared.objectWillChange
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.applySettings()
+            }
+            .store(in: &cancellables)
+
+        ArctySettings.shared.$terminalPadding
+            .dropFirst()
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { _ in GhosttyRuntime.shared.reloadConfig() }
+            .store(in: &cancellables)
+
+        // Typing goes back to the terminal once an in-place rename ends.
+        store.$renamingTabID
+            .removeDuplicates()
+            .dropFirst()
+            .filter { $0 == nil }
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.focusActiveTerminal() }
+            .store(in: &cancellables)
     }
 
     private func applyTheme() {
@@ -240,8 +323,20 @@ public final class MainWindowController: NSWindowController {
         window?.appearance = NSAppearance(named: p.isDark ? .darkAqua : .aqua)
         window?.backgroundColor = p.surfaceTopbar
         rootView.layer?.backgroundColor = p.surfaceBase.cgColor
+        lastSpaceTintKey = nil
+        updateSpaceTint()
         centerContainer.layer?.backgroundColor = p.terminalBg.cgColor
-        topHairline.layer?.backgroundColor = p.hairlineBorder.cgColor
+        centerContainer.layer?.borderColor = (p.isDark ? NSColor.white.withAlphaComponent(0.07) : NSColor.black.withAlphaComponent(0.06)).cgColor
+        if let shadowLayer = stageShadow.layer {
+            shadowLayer.backgroundColor = p.terminalBg.cgColor
+            shadowLayer.cornerRadius = 10
+            shadowLayer.cornerCurve = .continuous
+            shadowLayer.shadowColor = NSColor.black.cgColor
+            shadowLayer.shadowOpacity = p.isDark ? 0.35 : 0.08
+            shadowLayer.shadowRadius = p.isDark ? 4 : 8
+            shadowLayer.shadowOffset = CGSize(width: 0, height: -2)
+        }
+        topHairline.isHidden = true
         leftDivider.updateTheme(p)
         rightDivider.updateTheme(p)
         splitContainer.updateFocusStyles()
@@ -274,52 +369,123 @@ public final class MainWindowController: NSWindowController {
         }
     }
 
+    /// Tints the chrome with the active space's color; animates when switching spaces.
+    private func updateSpaceTint() {
+        let p = theme.palette
+        let hex = store.state.spaces.first(where: { $0.id == store.state.activeSpaceID })?.accentHex ?? "#2B8FFF"
+        let strength = ArctySettings.shared.spaceTint
+        let key = "\(hex)|\(strength.rawValue)|\(p.isDark)"
+        guard key != lastSpaceTintKey else { return }
+        let animate = lastSpaceTintKey != nil && !Motion.reduced
+        lastSpaceTintKey = key
+        if spaceTintView.superview == nil {
+            // Layer-hosting view at the bottom of the stack; AppKit owns the other sublayers.
+            spaceTintView.layer = spaceTint
+            spaceTintView.wantsLayer = true
+            // An even wash, a touch stronger under the title bar: the chrome reads as one
+            // surface in the space's color rather than a spotlight in one corner.
+            spaceTint.startPoint = CGPoint(x: 0.5, y: 1)
+            spaceTint.endPoint = CGPoint(x: 0.5, y: 0)
+            spaceTint.locations = [0, 0.4, 1]
+            rootView.addSubview(spaceTintView, positioned: .below, relativeTo: nil)
+            spaceTintView.frame = rootView.bounds
+        }
+        // Toned down: saturated swatches over gray chrome turn muddy; a calmer hue sits better.
+        let base = (NSColor(hex: hex) ?? p.accent).usingColorSpace(.sRGB) ?? p.accent
+        let color = NSColor(hue: base.hueComponent, saturation: base.saturationComponent * 0.8,
+                            brightness: base.brightnessComponent, alpha: 1)
+        let strong = strength.alpha * (p.isDark ? 1 : 0.8)
+        let colors = [
+            color.withAlphaComponent(strong).cgColor,
+            color.withAlphaComponent(strong * 0.8).cgColor,
+            color.withAlphaComponent(strong * 0.6).cgColor
+        ]
+        CATransaction.begin()
+        if animate {
+            CATransaction.setAnimationDuration(0.4)
+            CATransaction.setAnimationTimingFunction(DS.caEase())
+        } else {
+            CATransaction.setDisableActions(true)
+        }
+        spaceTint.colors = colors
+        CATransaction.commit()
+    }
+
     public func layoutZones() {
         let bounds = rootView.bounds
         guard bounds.width > 0, bounds.height > 0 else { return }
+        spaceTintView.frame = bounds
 
         let hitStrip: CGFloat = 9
-        let bodyHeight = max(100, bounds.height - topBarHeight - 1)
+        let bodyHeight = max(100, bounds.height - topBarHeight)
         topBarHost.frame = NSRect(x: 0, y: bounds.height - topBarHeight, width: bounds.width, height: topBarHeight)
         topHairline.frame = NSRect(x: 0, y: bodyHeight, width: bounds.width, height: 1)
 
-        var leftEdge: CGFloat = 0
+        // Outer margin around the stage card where no panel borders it.
+        let margin: CGFloat = 8
+        var leftEdge: CGFloat = margin
         if store.state.sidebarVisible {
             let clampedLeft = floor(min(max(sidebarWidth, 170), max(170, bounds.width * 0.38)))
             sidebarHost.isHidden = false
             leftDivider.isHidden = false
             sidebarHost.frame = NSRect(x: 0, y: 0, width: clampedLeft, height: bodyHeight)
-            leftDivider.frame = NSRect(x: floor(clampedLeft - hitStrip / 2), y: 0, width: hitStrip, height: bodyHeight)
-            leftEdge = clampedLeft + 1
+            leftDivider.frame = NSRect(x: floor(clampedLeft - hitStrip / 2), y: margin, width: hitStrip, height: bodyHeight - margin)
+            leftEdge = clampedLeft
         } else {
             sidebarHost.isHidden = true
             leftDivider.isHidden = true
         }
 
-        var rightEdge: CGFloat = bounds.width
+        var rightEdge: CGFloat = bounds.width - margin
         if store.state.inspectorVisible, let inspectorHost {
             let clampedRight = floor(min(max(inspectorWidth, 280), max(280, bounds.width * 0.55)))
             inspectorHost.frame = NSRect(x: bounds.width - clampedRight, y: 0, width: clampedRight, height: bodyHeight)
-            rightDivider.frame = NSRect(x: floor(bounds.width - clampedRight - hitStrip / 2), y: 0, width: hitStrip, height: bodyHeight)
-            rightEdge = bounds.width - clampedRight - 1
+            rightDivider.frame = NSRect(x: floor(bounds.width - clampedRight - hitStrip / 2), y: margin, width: hitStrip, height: bodyHeight - margin)
+            rightEdge = bounds.width - clampedRight
         }
 
         let centerW = max(120, rightEdge - leftEdge)
-        centerContainer.frame = NSRect(x: leftEdge, y: 0, width: centerW, height: bodyHeight)
+        let stageFrame = NSRect(x: leftEdge, y: margin, width: centerW, height: bodyHeight - margin)
+        centerContainer.frame = stageFrame
+        stageShadow.frame = stageFrame
+        let stageHeight = stageFrame.height
 
-        let composerH: CGFloat = isComposerVisible ? 156 : 0
-        if let composerHost, isComposerVisible {
-            composerHost.frame = NSRect(x: 0, y: 0, width: centerW, height: composerH)
-        }
-        splitContainer.frame = NSRect(x: 0, y: composerH, width: centerW, height: max(80, bodyHeight - composerH))
+        splitContainer.frame = NSRect(x: 0, y: 0, width: centerW, height: max(80, stageHeight))
 
         if let omnibarBackdrop {
             omnibarBackdrop.frame = bounds
         }
     }
 
-    private func renderActiveTab() {
+    private func stateDidChange() {
+        let state = store.state
+        let panels = PanelKey(sidebarVisible: state.sidebarVisible, inspectorVisible: state.inspectorVisible)
+        if panels != lastPanelKey {
+            lastPanelKey = panels
+            syncInspectorVisibility()
+            layoutZones()
+        }
+
+        updatePaneHeaders()
+        updateSpaceTint()
+        updateDockBadge()
+        updateWindowTitle()
+        markVisiblePanesSeen()
+
+        let tab = store.activeTab
+        let key = RenderKey(tabID: tab?.id, root: tab?.rootNode, focusedLeafID: tab?.focusedLeafID)
+        guard key != lastRenderKey else { return }
+        let previous = lastRenderKey
+        lastRenderKey = key
+        // Only move keyboard focus when the user switched tabs or panes; a divider drag
+        // (ratio change) must not yank focus out of e.g. the inspector.
+        let focusChanged = previous?.tabID != key.tabID || previous?.focusedLeafID != key.focusedLeafID
+        renderActiveTab(moveFocus: focusChanged)
+    }
+
+    private func renderActiveTab(moveFocus: Bool = true) {
         guard let tab = store.activeTab else { return }
+        lastRenderKey = RenderKey(tabID: tab.id, root: tab.rootNode, focusedLeafID: tab.focusedLeafID)
         let visiblePaneIDs = Set(tab.rootNode.allTerminalPaneIDs)
         TabSleepingController.shared.markVisiblePanes(visiblePaneIDs)
 
@@ -333,7 +499,8 @@ public final class MainWindowController: NSWindowController {
                     for: paneID,
                     spaceID: tab.spaceID,
                     workingDirectory: cwd,
-                    initialCommand: meta?.initialCommand
+                    initialCommand: meta?.initialCommand,
+                    initialInput: self.store.takePendingInput(for: paneID)
                 )
                 view.onFocusGained = { [weak self] focusedPaneID in
                     guard let self, let activeTabID = self.store.state.activeTabID,
@@ -344,18 +511,167 @@ public final class MainWindowController: NSWindowController {
                     }
                     self.splitContainer.updateFocusStyles()
                 }
+                view.onSurfaceExited = { [weak self] exitedPaneID in
+                    self?.handlePaneExited(exitedPaneID)
+                }
                 return view
             case .preview(let target):
                 return NSTextField(labelWithString: "Preview: \(target.path)")
             }
         }
 
+        updatePaneHeaders()
         layoutZones()
-        focusActiveTerminal()
+        if moveFocus {
+            focusActiveTerminal()
+        }
+    }
+
+    /// The title bar hides it, but the Window menu, Mission Control, the Dock and VoiceOver use it.
+    private func updateWindowTitle() {
+        guard let window else { return }
+        let pane = store.focusedTerminalPane()
+        let tabTitle = store.activeTab.map { store.displayTitle(for: $0) } ?? "Arcty"
+        let folder = pane.map { WorkspaceStore.folderLabel(for: $0.cwd) }
+        let title = folder.map { $0 == tabTitle ? tabTitle : "\(tabTitle) — \($0)" } ?? tabTitle
+        if window.title != title { window.title = title }
+    }
+
+    // MARK: - Pane identity & attention
+
+    private func updatePaneHeaders() {
+        guard let tab = store.activeTab else { return }
+        guard ArctySettings.shared.showPaneHeaders else {
+            splitContainer.updateHeaders([:])
+            return
+        }
+        let names = store.paneNames(in: tab)
+        // Folder / branch shared by the tab are already in the title bar; a header only names
+        // them when its pane is somewhere else (first pane = baseline, so focus moves don't
+        // make headers flicker).
+        let baseline = tab.rootNode.allTerminalPaneIDs.first.flatMap { store.state.panes[$0] }
+        var infos: [String: PaneHeaderInfo] = [:]
+        for leafID in tab.rootNode.allLeafIDs {
+            guard case .terminal(let paneID) = tab.rootNode.content(forLeafID: leafID),
+                  let pane = store.state.panes[paneID] else { continue }
+            infos[leafID] = Self.headerInfo(for: pane, name: names[paneID] ?? pane.displayName, baseline: baseline)
+        }
+        splitContainer.updateHeaders(infos)
+    }
+
+    private static func headerInfo(for pane: PaneMetadata, name: String, baseline: PaneMetadata?) -> PaneHeaderInfo {
+        let folder = WorkspaceStore.folderLabel(for: pane.cwd)
+        var detail: String?
+        switch pane.activity {
+        case .waiting: detail = "Needs you"
+        case .finished: detail = "Done"
+        default: break
+        }
+        // Same rule as the sidebar: the logo says which agent, the title says what it's doing.
+        // The agent's name only shows when there's no task yet (or you named the pane).
+        var name = name
+        if pane.agentCLI != .none, pane.customName == nil, let topic = pane.agentTopic {
+            name = topic
+        } else if let topic = pane.agentTopic {
+            detail = detail.map { "\($0) · \(topic)" } ?? topic
+        }
+        var location: [String] = []
+        if name != folder, pane.cwd != baseline?.cwd { location.append(folder) }
+        if let branch = pane.gitBranch, !branch.isEmpty, branch != baseline?.gitBranch { location.append(branch) }
+        if let port = pane.listeningPorts.first {
+            location.append(pane.listeningPorts.count > 1 ? ":\(port) +\(pane.listeningPorts.count - 1)" : ":\(port)")
+        }
+        return PaneHeaderInfo(activity: pane.activity, agent: pane.agentCLI, name: name, detail: detail, location: location.joined(separator: " · "))
+    }
+
+    /// Panes on screen while Arcty is frontmost count as seen: drop their "finished" badge and
+    /// the notification that announced it.
+    private func markVisiblePanesSeen() {
+        guard NSApp.isActive, let window, window.isVisible, !window.isMiniaturized else { return }
+        let visible = store.visiblePaneIDs
+        let flagged = visible.filter { store.state.panes[$0]?.needsAttention == true }
+        guard !flagged.isEmpty else { return }
+        // Defer: this runs inside a state publish.
+        DispatchQueue.main.async { [weak self] in
+            self?.store.clearAttention(for: flagged)
+            flagged.forEach(AgentProcessMonitor.withdrawNotification(for:))
+        }
+    }
+
+    /// Dock badge = number of panes that need the user (waiting for input or finished unseen).
+    private func updateDockBadge() {
+        let count = ArctySettings.shared.dockBadge
+            ? store.state.panes.values.filter { $0.activity == .waiting || $0.activity == .finished }.count
+            : 0
+        let label = count > 0 ? "\(count)" : nil
+        if NSApp.dockTile.badgeLabel != label {
+            NSApp.dockTile.badgeLabel = label
+        }
+    }
+
+    private func promptRenamePane(leafID: String) {
+        guard let window, let tab = store.activeTab,
+              case .terminal(let paneID) = tab.rootNode.content(forLeafID: leafID),
+              let pane = store.state.panes[paneID] else { return }
+        let alert = NSAlert()
+        alert.messageText = "Rename Pane"
+        alert.informativeText = "Shown in the pane's title bar and the sidebar. Leave empty to use the automatic name."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.stringValue = pane.customName ?? ""
+        field.placeholderString = pane.agentCLI != .none ? pane.agentCLI.displayName : WorkspaceStore.folderLabel(for: pane.cwd)
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Rename")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertFirstButtonReturn else { return }
+            Task { @MainActor in
+                self?.store.renamePane(paneID: paneID, name: field.stringValue)
+                self?.focusActiveTerminal()
+            }
+        }
+    }
+
+    /// ⌘J: cycles through panes whose agent waits for input (first) or finished unseen.
+    @objc public func jumpToAttention(_ sender: Any? = nil) {
+        var waiting: [String] = []
+        var finished: [String] = []
+        for space in store.state.spaces {
+            for tab in store.orderedTabs(in: space.id) {
+                for paneID in tab.rootNode.allTerminalPaneIDs {
+                    switch store.state.panes[paneID]?.activity {
+                    case .waiting: waiting.append(paneID)
+                    case .finished: finished.append(paneID)
+                    default: break
+                    }
+                }
+            }
+        }
+        let candidates = waiting + finished
+        guard !candidates.isEmpty else {
+            NSSound.beep()
+            return
+        }
+        let current = store.focusedTerminalPane()?.id
+        let next = current.flatMap { candidates.firstIndex(of: $0) }.map { candidates[($0 + 1) % candidates.count] }
+            ?? candidates[0]
+        revealPane(next)
+    }
+
+    @objc public func renameFocusedPane(_ sender: Any? = nil) {
+        guard let tab = store.activeTab else { return }
+        promptRenamePane(leafID: tab.focusedLeafID)
+    }
+
+    /// The pane's shell / command exited: close it like Ghostty does instead of leaving a dead view.
+    private func handlePaneExited(_ paneID: String) {
+        for detached in store.closeExitedPane(paneID) {
+            TabSleepingController.shared.detachSurface(for: detached)
+        }
     }
 
     public func focusActiveTerminal() {
-        guard !isOmnibarVisible, !isComposerVisible, let tab = store.activeTab else { return }
+        guard !isOmnibarVisible, let tab = store.activeTab else { return }
         let targetPaneID: String?
         if case .terminal(let paneID) = tab.rootNode.content(forLeafID: tab.focusedLeafID) {
             targetPaneID = paneID
@@ -377,17 +693,166 @@ public final class MainWindowController: NSWindowController {
     // MARK: - User Actions & Shortcuts
 
     @objc public func newTab(_ sender: Any? = nil) {
-        _ = store.createTab()
+        bringToFront()
+        _ = store.createTab(cwd: store.preferredNewTabDirectory())
     }
 
+    /// Shows the main window (it may be closed or behind Settings) and makes it key.
+    public func bringToFront() {
+        guard let window else { return }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        showWindow(nil)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    @objc public func showSettings(_ sender: Any? = nil) {
+        SettingsWindowController.shared.show()
+    }
+
+    /// Re-applies everything a Settings change can affect (all cheap and idempotent).
+    private func applySettings() {
+        updateSpaceTint()
+        splitContainer.updateFocusStyles()
+        updatePaneHeaders()
+        updateDockBadge()
+    }
+
+    /// New tab already running `agent` (falls back to a shell when the agent exits).
+    public func newAgentTab(_ agent: AgentCLI, command: String? = nil) {
+        store.createAgentTab(agent, command: command)
+    }
+
+    /// Cmd+W. Closing a whole tab is undoable (Cmd+Shift+T keeps its processes alive), but closing
+    /// one split kills its session immediately — so ask first if something is still running there.
     @objc public func closeActiveTab(_ sender: Any? = nil) {
-        let detachedPanes = store.closeFocusedPaneOrTab()
-        for paneID in detachedPanes {
+        // ⌘W while Settings, About or another window is in front closes that window.
+        if sender is NSMenuItem, let key = NSApp.keyWindow, key !== window {
+            key.performClose(sender)
+            return
+        }
+        guard let tab = store.activeTab else { return }
+        let isSplitClose = tab.rootNode.allLeafIDs.count > 1
+        if isSplitClose, ArctySettings.shared.confirmClosingBusyPane,
+           let pane = store.focusedTerminalPane(), let window, let busy = pane.busyDescription {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "Stop “\(busy)” and Close This Pane?"
+            alert.informativeText = "Closing the pane ends the process. Closed tabs can be reopened, but closed panes can't."
+            alert.addButton(withTitle: "Close Pane")
+            alert.addButton(withTitle: "Cancel")
+            alert.beginSheetModal(for: window) { [weak self] response in
+                guard response == .alertFirstButtonReturn else { return }
+                Task { @MainActor in self?.performCloseFocused() }
+            }
+            return
+        }
+        performCloseFocused()
+    }
+
+    private func performCloseFocused() {
+        for paneID in store.closeFocusedPaneOrTab() {
             TabSleepingController.shared.detachSurface(for: paneID)
         }
     }
 
+    private func closeTab(_ tabID: String) {
+        guard let tab = store.state.tabs.first(where: { $0.id == tabID }) else { return }
+        for paneID in tab.rootNode.allTerminalPaneIDs {
+            TabSleepingController.shared.detachSurface(for: paneID)
+        }
+        store.closeTab(tabID)
+    }
+
+    /// Selects the tab containing a pane and focuses that pane (notification click).
+    public func revealPane(_ paneID: String) {
+        if window?.isMiniaturized == true { window?.deminiaturize(nil) }
+        store.focusPane(paneID)
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    @objc public func newSpace(_ sender: Any? = nil) {
+        bringToFront()
+        promptCreateSpace()
+    }
+
+    /// Creates a worktree for the repository of the focused pane (or the space's root folder).
+    @objc public func newWorktree(_ sender: Any? = nil) {
+        bringToFront()
+        let space = store.state.spaces.first(where: { $0.id == store.state.activeSpaceID })
+        let candidates = [store.focusedTerminalPane()?.cwd, space?.rootDirectory].compactMap { $0 }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let root = candidates.lazy.compactMap { GitWorktreeService.repoRoot(for: $0) }.first
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, let window = self.window else { return }
+                    if let root {
+                        self.promptCreateWorktree(repoRoot: root)
+                    } else {
+                        let alert = NSAlert()
+                        alert.messageText = "Can't Create a Worktree Here"
+                        alert.informativeText = "The focused pane isn't in a Git repository. Switch to a folder inside a repository, then try again."
+                        alert.beginSheetModal(for: window)
+                    }
+                }
+            }
+        }
+    }
+
+    @objc public func renameActiveTab(_ sender: Any? = nil) {
+        guard let tabID = store.state.activeTabID else { return }
+        promptRenameTab(tabID)
+    }
+
+    @objc public func openGhosttyConfig(_ sender: Any? = nil) {
+        GhosttyRuntime.shared.openConfigFile()
+    }
+
+    @objc public func reloadGhosttyConfig(_ sender: Any? = nil) {
+        GhosttyRuntime.shared.reloadConfig()
+    }
+
+    @objc public func findInTerminal(_ sender: Any? = nil) {
+        focusedSurfaceView()?.performBindingAction("start_search")
+    }
+
+    /// Debug hook: runs a search in the focused pane (see AppDelegate.applyDebugHooks).
+    public func debugSearch(_ text: String) {
+        focusedSurfaceView()?.performBindingAction("search:\(text)")
+    }
+
+    @objc public func findNext(_ sender: Any? = nil) {
+        focusedSurfaceView()?.performBindingAction("navigate_search:next")
+    }
+
+    @objc public func findPrevious(_ sender: Any? = nil) {
+        focusedSurfaceView()?.performBindingAction("navigate_search:previous")
+    }
+
+    @objc public func increaseFontSize(_ sender: Any? = nil) {
+        focusedSurfaceView()?.performBindingAction("increase_font_size:1")
+    }
+
+    @objc public func decreaseFontSize(_ sender: Any? = nil) {
+        focusedSurfaceView()?.performBindingAction("decrease_font_size:1")
+    }
+
+    @objc public func resetFontSize(_ sender: Any? = nil) {
+        focusedSurfaceView()?.performBindingAction("reset_font_size")
+    }
+
+    @objc public func openProjectPage(_ sender: Any? = nil) {
+        if let url = URL(string: "https://github.com/dogxii/Arcty") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    private func focusedSurfaceView() -> TerminalSurfaceView? {
+        guard let pane = store.focusedTerminalPane() else { return nil }
+        return TabSleepingController.shared.existingSurface(for: pane.id)
+    }
+
     @objc public func reopenClosedTab(_ sender: Any? = nil) {
+        bringToFront()
         _ = store.reopenLastClosedTab()
     }
 
@@ -415,6 +880,14 @@ public final class MainWindowController: NSWindowController {
         store.selectAdjacentTab(delta: 1)
     }
 
+    @objc public func selectPrevSpace(_ sender: Any? = nil) {
+        store.selectAdjacentSpace(delta: -1)
+    }
+
+    @objc public func selectNextSpace(_ sender: Any? = nil) {
+        store.selectAdjacentSpace(delta: 1)
+    }
+
     @objc public func selectTabByNumber(_ sender: NSMenuItem) {
         let idx = sender.tag - 1
         store.selectTab(atZeroBasedIndex: idx)
@@ -437,42 +910,11 @@ public final class MainWindowController: NSWindowController {
         layoutZones()
     }
 
-    @objc public func toggleComposer(_ sender: Any? = nil) {
-        isComposerVisible.toggle()
-        topBarUIState.isComposerVisible = isComposerVisible
-        if isComposerVisible {
-            rebuildComposerHost()
-        } else {
-            composerHost?.removeFromSuperview()
-            composerHost = nil
-            focusActiveTerminal()
-        }
-        layoutZones()
-    }
-
-    private func rebuildComposerHost() {
-        composerHost?.removeFromSuperview()
-        let pane = store.focusedTerminalPane()
-        let label = pane.map { "\($0.agentCLI == .none ? "terminal" : $0.agentCLI.rawValue) · \(URL(fileURLWithPath: $0.cwd).lastPathComponent)" } ?? "active pane"
-        let view = PromptComposerView(
-            theme: theme,
-            initialDraft: composerDraft,
-            targetLabel: label,
-            onSend: { [weak self] text, submit in
-                self?.composerDraft = ""
-                self?.injectIntoFocusedPane(text, submit: submit)
-                self?.toggleComposer()
-            },
-            onDismiss: { [weak self] in
-                self?.toggleComposer()
-            }
-        )
-        let host = NSHostingView(rootView: view)
-        composerHost = host
-        centerContainer.addSubview(host)
-    }
-
     @objc public func toggleOmnibar(_ sender: Any? = nil) {
+        toggleOmnibar(initialQuery: "")
+    }
+
+    public func toggleOmnibar(initialQuery: String) {
         if isOmnibarVisible {
             omnibarBackdrop?.removeFromSuperview()
             omnibarBackdrop = nil
@@ -489,9 +931,18 @@ public final class MainWindowController: NSWindowController {
             self?.toggleOmnibar()
         }
 
-        let omnibar = OmnibarView(store: store, theme: theme) { [weak self] in
-            self?.toggleOmnibar()
-        }
+        let omnibar = OmnibarView(
+            store: store,
+            theme: theme,
+            initialQuery: initialQuery,
+            onCommand: { [weak self] command in
+                self?.perform(command)
+            },
+            onDismiss: { [weak self] in
+                guard let self, self.isOmnibarVisible else { return }
+                self.toggleOmnibar()
+            }
+        )
         let host = NSHostingView(rootView: omnibar)
         host.translatesAutoresizingMaskIntoConstraints = false
         backdrop.addSubview(host)
@@ -504,13 +955,38 @@ public final class MainWindowController: NSWindowController {
         omnibarBackdrop = backdrop
     }
 
+    private func perform(_ command: OmnibarCommand) {
+        switch command {
+        case .newTab: newTab()
+        case .newSpace: promptCreateSpace()
+        case .newWorktree: newWorktree()
+        case .splitRight: splitHorizontal()
+        case .splitDown: splitVertical()
+        case .closePane: closeActiveTab()
+        case .reopenClosedTab: reopenClosedTab()
+        case .renameTab: renameActiveTab()
+        case .renamePane: renameFocusedPane()
+        case .jumpToAttention: jumpToAttention()
+        case .saveBlueprint:
+            if let tabID = store.state.activeTabID { promptSaveBlueprint(tabID) }
+        case .toggleSidebar: toggleSidebar()
+        case .toggleInspector: toggleInspector()
+        case .biggerText: increaseFontSize()
+        case .smallerText: decreaseFontSize()
+        case .resetText: resetFontSize()
+        case .settings: showSettings()
+        case .openConfig: openGhosttyConfig()
+        case .reloadConfig: reloadGhosttyConfig()
+        }
+    }
+
     private func promptCreateSpace() {
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
         panel.prompt = "Create Space"
-        panel.message = "Choose a project or Git Worktree folder for the new Space"
+        panel.message = "Choose a folder for the new space. Its tabs open there."
         panel.beginSheetModal(for: window!) { [weak self] response in
             guard response == .OK, let url = panel.url else { return }
             Task { @MainActor in
@@ -528,7 +1004,10 @@ public final class MainWindowController: NSWindowController {
         alert.accessoryView = field
         alert.addButton(withTitle: "Rename")
         alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        let guardEmpty = AlertFieldGuard(field: field, button: alert.buttons[0])
         alert.beginSheetModal(for: window) { [weak self] response in
+            _ = guardEmpty
             guard response == .alertFirstButtonReturn else { return }
             Task { @MainActor in
                 self?.store.renameSpace(spaceID: spaceID, name: field.stringValue)
@@ -536,18 +1015,81 @@ public final class MainWindowController: NSWindowController {
         }
     }
 
+    /// Renames in place in the sidebar, like Finder; a sheet only when the sidebar is hidden.
+    private func promptRenameTab(_ tabID: String) {
+        guard let window, let tab = store.state.tabs.first(where: { $0.id == tabID }) else { return }
+        if store.state.sidebarVisible, tab.spaceID == store.state.activeSpaceID {
+            store.renamingTabID = tabID
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = "Rename Tab"
+        alert.informativeText = "Leave empty to name the tab after its folder automatically."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.stringValue = tab.customTitle ?? ""
+        if let pane = store.primaryPane(of: tab) {
+            field.placeholderString = WorkspaceStore.folderLabel(for: pane.cwd)
+        }
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        alert.addButton(withTitle: "Rename")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertFirstButtonReturn else { return }
+            Task { @MainActor in
+                self?.store.renameTab(tabID: tabID, title: field.stringValue)
+            }
+        }
+    }
+
+    private func promptDeleteSpace(_ spaceID: String) {
+        guard let window, let space = store.state.spaces.first(where: { $0.id == spaceID }) else { return }
+        let tabCount = store.tabs(in: spaceID).count
+        guard tabCount > 0 else {
+            store.deleteSpace(spaceID: spaceID)
+            return
+        }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Delete Space “\(space.name)”?"
+        let minutes = ArctySettings.shared.keepClosedTabsMinutes
+        let formatter = DateComponentsFormatter()
+        formatter.unitsStyle = .full
+        formatter.allowedUnits = [.day, .hour, .minute]
+        let span = formatter.string(from: TimeInterval(minutes * 60))
+        let reopen = span.map { " You can reopen them with ⇧⌘T for \($0)." } ?? ""
+        alert.informativeText = (tabCount == 1 ? "Its tab will be closed." : "Its \(tabCount) tabs will be closed.") + reopen
+        alert.addButton(withTitle: "Delete Space")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertFirstButtonReturn else { return }
+            Task { @MainActor in
+                guard let self else { return }
+                for tab in self.store.tabs(in: spaceID) {
+                    for paneID in tab.rootNode.allTerminalPaneIDs {
+                        TabSleepingController.shared.detachSurface(for: paneID)
+                    }
+                }
+                self.store.deleteSpace(spaceID: spaceID)
+            }
+        }
+    }
+
     private func promptSaveBlueprint(_ tabID: String) {
         guard let window, let tab = store.state.tabs.first(where: { $0.id == tabID }) else { return }
         let alert = NSAlert()
-        alert.messageText = "Save Layout as Blueprint"
-        alert.informativeText = "Saves this tab's split layout, directories, and active agent CLIs for 1-click launch."
+        alert.messageText = "Save Tab as Blueprint"
+        alert.informativeText = "Saves this tab's panes, folders and agents so you can open the same setup from the sidebar."
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
-        field.placeholderString = "e.g. Codex + Agy Dual Review"
-        field.stringValue = tab.title
+        field.placeholderString = "e.g. Codex + Claude Review"
+        field.stringValue = store.displayTitle(for: tab)
         alert.accessoryView = field
         alert.addButton(withTitle: "Save Blueprint")
         alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        let guardEmpty = AlertFieldGuard(field: field, button: alert.buttons[0])
         alert.beginSheetModal(for: window) { [weak self] response in
+            _ = guardEmpty
             guard response == .alertFirstButtonReturn else { return }
             Task { @MainActor in
                 self?.store.saveBlueprint(name: field.stringValue, fromTabID: tabID)
@@ -559,13 +1101,16 @@ public final class MainWindowController: NSWindowController {
         guard let window else { return }
         let alert = NSAlert()
         alert.messageText = "New Git Worktree"
-        alert.informativeText = "Creates an isolated sibling worktree in \(URL(fileURLWithPath: repoRoot).deletingLastPathComponent().path) and opens a terminal tab in it."
+        alert.informativeText = "Creates the branch in its own folder in \((URL(fileURLWithPath: repoRoot).deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath) and opens it in a new tab."
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
         field.placeholderString = "Branch name (e.g. feat/agent-review)"
         alert.accessoryView = field
-        alert.addButton(withTitle: "Create & Open")
+        alert.addButton(withTitle: "Create Worktree")
         alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        let guardEmpty = AlertFieldGuard(field: field, button: alert.buttons[0])
         alert.beginSheetModal(for: window) { [weak self] response in
+            _ = guardEmpty
             guard response == .alertFirstButtonReturn else { return }
             let branch = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !branch.isEmpty else { return }
@@ -578,8 +1123,8 @@ public final class MainWindowController: NSWindowController {
                     case .failure(let err):
                         let errAlert = NSAlert()
                         errAlert.alertStyle = .warning
-                        errAlert.messageText = "Failed to Create Worktree"
-                        errAlert.informativeText = err.localizedDescription
+                        errAlert.messageText = "Couldn't Create “\(branch)”"
+                        errAlert.informativeText = GitWorktreeService.friendlyReason(for: err) ?? "Git said: \(err.localizedDescription)"
                         errAlert.beginSheetModal(for: window)
                     }
                 }
@@ -592,8 +1137,8 @@ public final class MainWindowController: NSWindowController {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Remove Worktree “\(worktree.branch)”?"
-        alert.informativeText = "Directory: \(worktree.path)\n\nUncommitted changes will block removal unless forced."
-        alert.addButton(withTitle: "Remove")
+        alert.informativeText = "Deletes the folder \((worktree.path as NSString).abbreviatingWithTildeInPath). The branch is kept. A worktree with uncommitted changes can't be removed."
+        alert.addButton(withTitle: "Remove Worktree")
         alert.addButton(withTitle: "Cancel")
         alert.beginSheetModal(for: window) { [weak self] response in
             guard response == .alertFirstButtonReturn else { return }
@@ -607,8 +1152,8 @@ public final class MainWindowController: NSWindowController {
                     case .failure(let err):
                         let errAlert = NSAlert()
                         errAlert.alertStyle = .warning
-                        errAlert.messageText = "Could Not Remove Worktree"
-                        errAlert.informativeText = err.localizedDescription
+                        errAlert.messageText = "Couldn't Remove “\(worktree.branch)”"
+                        errAlert.informativeText = GitWorktreeService.friendlyReason(for: err) ?? "Git said: \(err.localizedDescription)"
                         errAlert.beginSheetModal(for: window)
                     }
                 }
@@ -618,10 +1163,14 @@ public final class MainWindowController: NSWindowController {
 
     private func injectIntoFocusedPane(_ text: String, submit: Bool) {
         guard let pane = store.focusedTerminalPane() else { return }
-        if let surfaceView = TabSleepingController.shared.existingSurface(for: pane.id) {
+        if let surfaceView = TabSleepingController.shared.existingSurface(for: pane.id), surfaceView.surface != nil {
             surfaceView.pasteText(text)
             if submit {
-                _ = ZmxSessionManager.shared.sendText("\r", to: pane.zmxSessionName, bracketedPaste: false)
+                // Send Enter through the same PTY path as the paste (a separate `zmx send` could
+                // overtake it), after a beat so TUIs like claude / codex finish ingesting the paste.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                    surfaceView.sendReturnKey()
+                }
             }
             window?.makeFirstResponder(surfaceView)
         } else {
@@ -630,5 +1179,77 @@ public final class MainWindowController: NSWindowController {
                 _ = ZmxSessionManager.shared.sendText("\r", to: pane.zmxSessionName, bracketedPaste: false)
             }
         }
+    }
+}
+
+// MARK: - Menu validation
+
+extension MainWindowController: NSMenuItemValidation {
+    public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        guard let action = menuItem.action else { return true }
+        let mainIsKey = NSApp.keyWindow === window && window?.attachedSheet == nil
+        let tab = store.activeTab
+        let splitCount = tab?.rootNode.allLeafIDs.count ?? 0
+
+        switch action {
+        // Work from anywhere (they bring the main window forward).
+        case #selector(showSettings(_:)), #selector(openGhosttyConfig(_:)), #selector(reloadGhosttyConfig(_:)),
+             #selector(openProjectPage(_:)), #selector(jumpToAttention(_:)):
+            return true
+        case #selector(newTab(_:)), #selector(newSpace(_:)), #selector(newWorktree(_:)):
+            return window?.attachedSheet == nil
+        case #selector(reopenClosedTab(_:)):
+            return window?.attachedSheet == nil && !store.state.closedTabs.isEmpty
+        case #selector(closeActiveTab(_:)):
+            if let key = NSApp.keyWindow, key !== window {
+                menuItem.title = "Close Window"
+                return key.styleMask.contains(.closable) && key.attachedSheet == nil
+            }
+            menuItem.title = splitCount > 1 ? "Close Pane" : "Close Tab"
+            return mainIsKey && tab != nil
+        case #selector(toggleSidebar(_:)):
+            menuItem.title = store.state.sidebarVisible ? "Hide Sidebar" : "Show Sidebar"
+            return mainIsKey
+        case #selector(toggleInspector(_:)):
+            menuItem.title = store.state.inspectorVisible ? "Hide Inspector" : "Show Inspector"
+            return mainIsKey
+        case #selector(focusPrevSplit(_:)), #selector(focusNextSplit(_:)):
+            return mainIsKey && splitCount > 1
+        case #selector(selectPrevTab(_:)), #selector(selectNextTab(_:)):
+            return mainIsKey && store.orderedTabs(in: store.state.activeSpaceID).count > 1
+        case #selector(selectPrevSpace(_:)), #selector(selectNextSpace(_:)):
+            return mainIsKey && store.state.spaces.count > 1
+        case #selector(selectTabByNumber(_:)):
+            return mainIsKey && menuItem.tag <= store.orderedTabs(in: store.state.activeSpaceID).count
+        case #selector(findNext(_:)), #selector(findPrevious(_:)):
+            return mainIsKey && focusedSurfaceView()?.searchState.isActive == true
+        case #selector(findInTerminal(_:)), #selector(increaseFontSize(_:)), #selector(decreaseFontSize(_:)),
+             #selector(resetFontSize(_:)), #selector(splitHorizontal(_:)), #selector(splitVertical(_:)),
+             #selector(renameActiveTab(_:)), #selector(renameFocusedPane(_:)):
+            return mainIsKey && tab != nil
+        default:
+            return mainIsKey
+        }
+    }
+}
+
+/// Keeps an alert's confirm button disabled while its text field is empty.
+@MainActor
+final class AlertFieldGuard: NSObject, NSTextFieldDelegate {
+    private weak var button: NSButton?
+
+    init(field: NSTextField, button: NSButton) {
+        self.button = button
+        super.init()
+        field.delegate = self
+        update(field)
+    }
+
+    func controlTextDidChange(_ notification: Notification) {
+        if let field = notification.object as? NSTextField { update(field) }
+    }
+
+    private func update(_ field: NSTextField) {
+        button?.isEnabled = !field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 }

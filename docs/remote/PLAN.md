@@ -1,0 +1,113 @@
+# Arcty Remote — iPhone companion
+
+Goal: from an iPhone, see every agent running in Arcty on your Mac, know which one needs you, read
+its screen, and answer it (approve, pick an option, type a reply, interrupt). Shipped on the App
+Store. No Arcty-run server for the core experience; the Mac is the server.
+
+## Principles
+
+- **Off by default, explicit pairing.** Remote input into a terminal is remote code execution by
+  design. The Mac listens only after the user turns it on, and only answers phones it paired with
+  by QR code. Devices can be revoked one by one.
+- **End-to-end encrypted**, on LAN and over Tailscale alike (`Noise_IK_25519_ChaChaPoly_SHA256`
+  on CryptoKit primitives, inside a WebSocket).
+- **Cheap on the Mac.** Nothing runs while no phone is connected. While one is, state is pushed
+  on change (debounced) and a screen is polled only for the pane the phone is looking at.
+- **Reuse zmx.** `zmx history <s> --vt --screen` is the screen, `zmx send` is the keyboard. No
+  second terminal emulator on the Mac side.
+- **Shared code.** `RemoteKit` (Swift package) holds the protocol, crypto and models; the Mac app
+  and the iOS app both depend on it.
+
+## Architecture
+
+```
+iPhone (ArctyRemote, SwiftUI)                       Mac (Arcty)
+  NWBrowser _arcty._tcp / hosts from QR  ──WS──▶  NWListener :47821 (+ Bonjour)
+  RemoteKit.NoiseIK initiator                       RemoteKit.NoiseIK responder
+  ClientMessage (JSON) ───────────────────────▶   RemoteServer
+                                                     ├─ state  ← WorkspaceStore (debounced)
+  ServerMessage (JSON) ◀───────────────────────     ├─ screen ← zmx history --vt --screen
+                                                     └─ input  → zmx send
+```
+
+### Pairing
+
+1. Mac › Settings › iPhone: "Allow iPhone to connect" → shows a QR code:
+   `arcty://pair?v=1&id=<macID>&n=<name>&k=<mac static pubkey>&c=<one-time code>&p=<port>&h=<hosts>`
+   (the code is single use and expires after 10 minutes; "Copy Link" for the simulator / AirDrop).
+2. The phone scans it, creates its own static key (Keychain), connects and runs the IK handshake
+   with the code inside the encrypted first message.
+3. The Mac stores the phone's public key as trusted. Later connections need no code.
+
+### Protocol (v1)
+
+Client → Mac: `hello`, `watch(paneID?)`, `input(paneID, text)`, `key(paneID, key)`, `ping`.
+Mac → client: `welcome`, `state(RemoteState)`, `screen(RemoteScreen)`, `error`, `pong`.
+`RemoteState` = spaces + panes (agent, activity, topic, folder, branch, attention) — what the
+sidebar shows. `RemoteScreen` = the VT text of the visible screen (SGR colors only).
+
+## Milestones
+
+- [x] **M1 RemoteKit** — Noise IK + transport, framing, messages, pairing link; unit tests
+      (round trip, tamper, wrong key, replay).
+- [x] **M2 Mac server** — `RemoteServer` (listener, Bonjour, trusted devices, state push, screen
+      polling, input); Settings › iPhone (toggle, QR, paired devices); dev test client.
+- [x] **M3 iOS app** (camera scanning still to be tried on a real iPhone) — XcodeGen project in `iOS/`; pair (scan / paste / demo), Mac list with
+      Bonjour discovery and reconnect; agent list ("Needs you" first, by space); pane view with
+      ANSI screen, detected choices (`1. Yes`, `Allow once`…), key bar (Esc ⇥ ↑ ↓ ^C ⏎),
+      composer; demo mode for App Review.
+- [ ] **M4 Push** (deferred; protocol leaves room: hellos are Codable, a later optional
+      `pushToken` field stays compatible with v1) — when the app isn't open. Needs an APNs key, which can't ship inside the Mac
+      app: a tiny relay (e.g. Cloudflare Worker) holds it; payloads are end-to-end encrypted and
+      decrypted by a Notification Service Extension, so the relay sees nothing.
+- [ ] **M5 Release** — icon, screenshots, privacy policy ("no data collected"), review notes,
+      TestFlight → App Store.
+
+## iOS app
+
+```
+cd iOS && xcodegen          # writes ArctyRemote.xcodeproj (not committed)
+open ArctyRemote.xcodeproj  # pick an iPhone and Run
+```
+
+Signing lives in `Config/Signing.xcconfig` (App Store bundle ID `dev.arcty.remote`). Put your team
+in `Config/Local.xcconfig` (gitignored). A free Personal Team works on your own iPhone for 7 days
+at a time; give it a different bundle ID (`dev.arcty.remote.dev`) so the real one stays free for
+the paid account. First install: enable Developer Mode on the phone, then trust the developer in
+Settings › General › VPN & Device Management.
+
+Languages: English and Simplified Chinese, in `ArctyRemote/Resources/Localizable.xcstrings`
+(and `InfoPlist.xcstrings` for permission prompts). Text built in code goes through
+`String(localized:)`; after adding a string, build and add its zh-Hans entry. Mac UI names quoted
+in iOS text (Settings › iPhone, Show Pairing Code) stay English, since the Mac app is English.
+Check with `xcrun simctl launch <device> dev.arcty.remote.dev -AppleLanguages "(zh-Hans)"`.
+
+Simulator hooks (DEBUG builds, pass with `SIMCTL_CHILD_` prefix to `xcrun simctl launch`):
+`ARCTY_DEMO=1`, `ARCTY_PAIR_LINK=<arcty://pair…>`, `ARCTY_OPEN_PANE=<paneID>`, `ARCTY_DEBUG_PICK=<n>`.
+
+## Testing without a phone
+
+```
+swift build --package-path RemoteKit --product arcty-remote
+open --env ARCTY_PROFILE=dev --env ARCTY_DEBUG_REMOTE_LINK=/tmp/link.txt build/Arcty.app
+R=RemoteKit/.build/debug/arcty-remote
+$R --profile /tmp/phone.json pair "$(cat /tmp/link.txt)"
+$R --profile /tmp/phone.json state            # panes, agents, activity
+$R --profile /tmp/phone.json screen <paneID>  # what the phone would show
+$R --profile /tmp/phone.json key <paneID> enter
+```
+
+The dev profile listens on 47822, the everyday app on 47821.
+
+## Decisions
+
+- Name "Arcty" (display) / "Arcty Remote" (product), bundle ID `dev.arcty.remote`. Developer
+  Program enrollment is still to come; until then, Personal Team builds as above.
+- Agent logos: kept for now, revisit before submission (guideline 5.2). The fallback is neutral
+  tiles + names on iOS.
+- Push (M4): deferred.
+- Export compliance: `ITSAppUsesNonExemptEncryption = NO`. All cryptography is Apple's CryptoKit
+  (X25519, ChaCha20-Poly1305, SHA-256/HMAC), standard algorithms used only to authenticate and
+  protect the user's own data between their own devices; mass-market and open source. This is
+  an engineering judgment, not legal advice: if App Review asks, answer the questionnaire to
+  match (uses encryption: yes; only Apple OS-provided / exempt).

@@ -13,6 +13,8 @@ public final class TerminalSurfaceView: NSView {
     public nonisolated let sessionName: String
     public var workingDirectory: String
     public var initialCommand: String?
+    /// Typed into the shell once the surface starts (e.g. "claude\n" for a new agent tab).
+    private var initialInput: String?
 
     public nonisolated(unsafe) private(set) var surface: ghostty_surface_t?
     public private(set) var isSleeping: Bool = false
@@ -20,6 +22,16 @@ public final class TerminalSurfaceView: NSView {
     public var onFocusGained: ((String) -> Void)?
     public var onSurfaceExited: ((String) -> Void)?
     public var hoveredLinkURL: String?
+
+    /// Ghostty-driven find state; PaneChromeView shows a TerminalSearchBar while active.
+    public var searchState = TerminalSearchState() {
+        didSet {
+            guard searchState != oldValue else { return }
+            NotificationCenter.default.post(name: .arctyTerminalSearchChanged, object: self)
+        }
+    }
+    /// Set when Ghostty asks to (re)open search, so the bar grabs keyboard focus.
+    var searchFocusRequested = false
 
     private var markedText = NSMutableAttributedString()
     private var keyTextAccumulator: [String]?
@@ -34,13 +46,15 @@ public final class TerminalSurfaceView: NSView {
         paneID: String,
         spaceID: String,
         workingDirectory: String,
-        initialCommand: String? = nil
+        initialCommand: String? = nil,
+        initialInput: String? = nil
     ) {
         self.paneID = paneID
         self.spaceID = spaceID
         self.sessionName = ZmxSessionManager.makeSessionName(paneID: paneID)
         self.workingDirectory = workingDirectory
         self.initialCommand = initialCommand
+        self.initialInput = initialInput
         // Non-zero initial frame so Metal.zig creates valid IOSurfaceLayer immediately
         super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
         registerForDraggedTypes([.fileURL, .string])
@@ -88,10 +102,14 @@ public final class TerminalSurfaceView: NSView {
 
         let cwdPtr = strdup(cwdStr)
         let cmdPtr = strdup(attachCmd)
+        let inputPtr = initialInput.flatMap { strdup($0) }
+        initialInput = nil
         defer {
             free(cwdPtr)
             free(cmdPtr)
+            if let inputPtr { free(inputPtr) }
         }
+        if let inputPtr { cfg.initial_input = UnsafePointer(inputPtr) }
         cfg.working_directory = UnsafePointer(cwdPtr)
         cfg.command = UnsafePointer(cmdPtr)
 
@@ -169,6 +187,35 @@ public final class TerminalSurfaceView: NSView {
         }
     }
 
+    /// Runs a Ghostty keybinding action (e.g. "increase_font_size:1") on this surface.
+    @discardableResult
+    public func performBindingAction(_ action: String) -> Bool {
+        guard let surface else { return false }
+        return action.withCString { ptr in
+            ghostty_surface_binding_action(surface, ptr, UInt(action.utf8.count))
+        }
+    }
+
+    /// Presses Return as a real key event, so Ghostty encodes it for the running program
+    /// (kitty keyboard protocol etc.) exactly as if the user hit Enter.
+    public func sendReturnKey() {
+        guard let surface else {
+            ZmxSessionManager.shared.sendText("\r", to: sessionName)
+            return
+        }
+        var keyEv = ghostty_input_key_s()
+        keyEv.keycode = 0x24 // kVK_Return
+        keyEv.mods = GHOSTTY_MODS_NONE
+        keyEv.consumed_mods = GHOSTTY_MODS_NONE
+        keyEv.unshifted_codepoint = 0x0D
+        keyEv.composing = false
+        keyEv.text = nil
+        keyEv.action = GHOSTTY_ACTION_PRESS
+        _ = ghostty_surface_key(surface, keyEv)
+        keyEv.action = GHOSTTY_ACTION_RELEASE
+        _ = ghostty_surface_key(surface, keyEv)
+    }
+
     func handleSurfaceClosed() {
         if let existing = surface {
             ghostty_surface_free(existing)
@@ -222,6 +269,87 @@ public final class TerminalSurfaceView: NSView {
             NSPasteboard.general.setString(str, forType: .string)
         }
     }
+
+    /// Edit ▸ Select All (⌘A) in the terminal.
+    @objc public override func selectAll(_ sender: Any?) {
+        performBindingAction("select_all")
+    }
+
+    // MARK: - Accessibility
+
+    // VoiceOver reads the pane as a text area: the visible screen, and the selection. Read only
+    // when an assistive app asks, so it costs nothing otherwise.
+
+    public override func isAccessibilityElement() -> Bool { true }
+    public override func accessibilityRole() -> NSAccessibility.Role? { .textArea }
+    public override func accessibilityRoleDescription() -> String? { "terminal" }
+
+    public override func accessibilityLabel() -> String? {
+        WorkspaceStore.shared.state.panes[paneID].map { "Terminal, \($0.displayName)" } ?? "Terminal"
+    }
+
+    public override func accessibilityValue() -> Any? { visibleText() ?? "" }
+
+    public override func accessibilitySelectedText() -> String? {
+        guard let surface, ghostty_surface_has_selection(surface) else { return nil }
+        var text = ghostty_text_s()
+        guard ghostty_surface_read_selection(surface, &text) else { return nil }
+        defer { ghostty_surface_free_text(surface, &text) }
+        return Self.string(text)
+    }
+
+    public override func accessibilityNumberOfCharacters() -> Int {
+        (visibleText() as NSString?)?.length ?? 0
+    }
+
+    /// The text on screen now (not the scrollback), lines trimmed.
+    private func visibleText() -> String? {
+        guard let surface else { return nil }
+        let selection = ghostty_selection_s(
+            top_left: ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_TOP_LEFT, x: 0, y: 0),
+            bottom_right: ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_BOTTOM_RIGHT, x: 0, y: 0),
+            rectangle: false
+        )
+        var text = ghostty_text_s()
+        guard ghostty_surface_read_text(surface, selection, &text) else { return nil }
+        defer { ghostty_surface_free_text(surface, &text) }
+        return Self.string(text)
+    }
+
+    private static func string(_ text: ghostty_text_s) -> String? {
+        guard let bytes = text.text, text.text_len > 0 else { return nil }
+        let buffer = UnsafeBufferPointer(start: UnsafeRawPointer(bytes).assumingMemoryBound(to: UInt8.self), count: Int(text.text_len))
+        return String(decoding: buffer, as: UTF8.self)
+    }
+
+    /// Right-click menu, shown when the program in the pane doesn't take the click itself
+    /// (mouse reporting). Splits and search go through Ghostty's own actions, like their shortcuts.
+    public override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        func add(_ title: String, _ action: Selector, enabled: Bool = true) {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.isEnabled = enabled
+            menu.addItem(item)
+        }
+        let hasSelection = surface.map { ghostty_surface_has_selection($0) } ?? false
+        add("Copy", #selector(copy(_:)), enabled: hasSelection)
+        add("Paste", #selector(paste(_:)), enabled: NSPasteboard.general.string(forType: .string) != nil || NSImage.canInit(with: .general))
+        add("Select All", #selector(selectAll(_:)), enabled: surface != nil)
+        menu.addItem(.separator())
+        add("Split Right", #selector(contextSplitRight), enabled: surface != nil)
+        add("Split Down", #selector(contextSplitDown), enabled: surface != nil)
+        menu.addItem(.separator())
+        add("Find…", #selector(contextFind), enabled: surface != nil)
+        add("Clear", #selector(contextClear), enabled: surface != nil)
+        return menu
+    }
+
+    @objc private func contextSplitRight() { performBindingAction("new_split:right") }
+    @objc private func contextSplitDown() { performBindingAction("new_split:down") }
+    @objc private func contextFind() { performBindingAction("start_search") }
+    @objc private func contextClear() { performBindingAction("clear_screen") }
 
     @objc public func paste(_ sender: Any?) {
         let pb = NSPasteboard.general
@@ -484,6 +612,13 @@ public final class TerminalSurfaceView: NSView {
 
     public override func mouseDragged(with event: NSEvent) {
         mouseMoved(with: event)
+    }
+
+    public override func mouseExited(with event: NSEvent) {
+        // Tell Ghostty the pointer left so link hover underlines and the hovered URL are cleared.
+        guard let surface else { return }
+        ghostty_surface_mouse_pos(surface, -1, -1, Self.ghosttyMods(event.modifierFlags))
+        hoveredLinkURL = nil
     }
 
     public override func scrollWheel(with event: NSEvent) {

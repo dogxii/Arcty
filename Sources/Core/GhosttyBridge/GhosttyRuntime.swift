@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 import GhosttyKit
-import UserNotifications
+
 
 // MARK: - Top-Level Nonisolated C Callbacks (Safe from Ghostty Renderer / IO Threads in Swift 6!)
 
@@ -95,6 +95,14 @@ public final class GhosttyRuntime {
     public var onSurfaceRequestedSplit: ((String, SplitAxis) -> Void)?
     public var onSurfaceRequestedNewTab: (() -> Void)?
 
+    /// Window-level commands triggered by Ghostty keybindings in the user's config.
+    public enum WindowCommand: Sendable {
+        case toggleFullscreen
+        case closeTab
+        case focusSplit(delta: Int)
+    }
+    public var onWindowCommand: ((WindowCommand) -> Void)?
+
     private var initialized = false
 
     private init() {}
@@ -105,13 +113,10 @@ public final class GhosttyRuntime {
 
         _ = ghostty_init(0, nil)
 
-        guard let cfg = ghostty_config_new() else {
+        guard let cfg = Self.makeConfig() else {
             NSLog("[Arcty] ghostty_config_new failed")
             return
         }
-        ghostty_config_load_default_files(cfg)
-        ghostty_config_load_recursive_files(cfg)
-        ghostty_config_finalize(cfg)
         self.config = cfg
         ThemeEngine.shared.syncWithGhosttyConfig(cfg)
 
@@ -151,6 +156,70 @@ public final class GhosttyRuntime {
         }
     }
 
+    /// Arcty's defaults, loaded before the user's Ghostty config so any of them can be overridden.
+    /// Padding lives inside the surface (not as a margin around it) so background colors and
+    /// images reach the pane edges.
+    private static func arctyDefaults() -> String {
+        let (x, y) = ArctySettings.shared.terminalPadding.xy
+        return """
+        # Written by Arcty (Settings › Terminal). Override any of these in your own Ghostty config.
+        window-padding-x = \(x)
+        window-padding-y = \(y)
+        window-padding-balance = true
+        window-padding-color = extend
+        """
+    }
+
+    private static func makeConfig() -> ghostty_config_t? {
+        guard let cfg = ghostty_config_new() else { return nil }
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent(AppProfile.supportDirectoryName, isDirectory: true)
+        let defaults = dir.appendingPathComponent("ghostty-defaults.conf")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let text = arctyDefaults()
+        if (try? String(contentsOf: defaults, encoding: .utf8)) != text {
+            try? text.write(to: defaults, atomically: true, encoding: .utf8)
+        }
+        defaults.path.withCString { ghostty_config_load_file(cfg, $0) }
+        ghostty_config_load_default_files(cfg)
+        ghostty_config_load_recursive_files(cfg)
+        ghostty_config_finalize(cfg)
+        return cfg
+    }
+
+    /// Re-reads the Ghostty config files and applies them to every surface (Cmd+Shift+,).
+    public func reloadConfig() {
+        guard let app, let fresh = Self.makeConfig() else { return }
+        ghostty_app_update_config(app, fresh)
+        if let old = config {
+            ghostty_config_free(old)
+        }
+        config = fresh
+        ThemeEngine.shared.syncWithGhosttyConfig(fresh)
+    }
+
+    /// Opens the Ghostty config file (which Arcty shares) in the default text editor, creating it if needed.
+    public func openConfigFile() {
+        let str = ghostty_config_open_path()
+        defer { ghostty_string_free(str) }
+        guard let ptr = str.ptr, str.len > 0 else { return }
+        let data = Data(bytes: ptr, count: Int(str.len))
+        guard let path = String(data: data, encoding: .utf8) else { return }
+
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: path) {
+            try? fm.createDirectory(
+                at: URL(fileURLWithPath: path).deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            fm.createFile(atPath: path, contents: Data())
+        }
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        proc.arguments = ["-t", path]
+        try? proc.run()
+    }
+
     public func tick() {
         guard let app else { return }
         ghostty_app_tick(app)
@@ -185,11 +254,25 @@ public final class GhosttyRuntime {
             return true
 
         case GHOSTTY_ACTION_SET_TITLE, GHOSTTY_ACTION_SET_TAB_TITLE:
-            if let titlePtr = action.action.set_title.title {
+            if let titlePtr = action.action.set_title.title, let paneID = surfaceView?.paneID {
                 let title = String(cString: titlePtr)
-                if let paneID = surfaceView?.paneID {
-                    DispatchQueue.main.async {
-                        WorkspaceStore.shared.updatePaneMetadata(paneID: paneID, title: title)
+                SignalTrace.log(paneID, "title", title)
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        AgentProcessMonitor.shared.titleChanged(paneID: paneID, raw: title)
+                    }
+                }
+            }
+            return true
+
+        case GHOSTTY_ACTION_PROGRESS_REPORT:
+            if let paneID = surfaceView?.paneID {
+                let state = action.action.progress_report.state
+                let active = state != GHOSTTY_PROGRESS_STATE_REMOVE
+                SignalTrace.log(paneID, "progress", "state=\(state.rawValue) value=\(action.action.progress_report.progress)")
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        AgentProcessMonitor.shared.progressChanged(paneID: paneID, active: active)
                     }
                 }
             }
@@ -197,20 +280,28 @@ public final class GhosttyRuntime {
 
         case GHOSTTY_ACTION_RING_BELL:
             if let paneID = surfaceView?.paneID {
+                SignalTrace.log(paneID, "bell", "")
                 DispatchQueue.main.async {
-                    if var pane = WorkspaceStore.shared.state.panes[paneID], pane.agentCLI != .none {
-                        pane.agentState = .waitingForInput
-                        WorkspaceStore.shared.state.panes[paneID] = pane
+                    MainActor.assumeIsolated {
+                        AgentProcessMonitor.shared.bell(paneID: paneID)
                     }
                 }
             }
             return true
 
         case GHOSTTY_ACTION_DESKTOP_NOTIFICATION:
-            let title = action.action.desktop_notification.title.map { String(cString: $0) } ?? "Arcty"
+            let title = action.action.desktop_notification.title.map { String(cString: $0) } ?? ""
             let body = action.action.desktop_notification.body.map { String(cString: $0) } ?? ""
+            let paneID = surfaceView?.paneID
+            SignalTrace.log(paneID ?? "-", "notify", "\(title) | \(body)")
             DispatchQueue.main.async {
-                Self.postUserNotification(title: title, body: body)
+                MainActor.assumeIsolated {
+                    AgentProcessMonitor.shared.desktopNotification(
+                        paneID: paneID,
+                        title: title.isEmpty ? "Arcty" : title,
+                        body: body
+                    )
+                }
             }
             return true
 
@@ -276,6 +367,91 @@ public final class GhosttyRuntime {
         case GHOSTTY_ACTION_NEW_TAB:
             DispatchQueue.main.async {
                 GhosttyRuntime.shared.onSurfaceRequestedNewTab?()
+            }
+            return true
+
+        case GHOSTTY_ACTION_SHOW_CHILD_EXITED:
+            // Ghostty forces `wait-after-command` for embedder-supplied commands (our `zmx attach`),
+            // so on its own it would leave a dead "press any key" pane behind. Close the pane like a
+            // normal terminal does when the shell exits. A command that died almost immediately is
+            // left to Ghostty's error message instead, so a broken setup can't loop reopening tabs.
+            let runtimeMs = action.action.child_exited.timetime_ms
+            guard let surfaceView, runtimeMs >= 500 else { return false }
+            DispatchQueue.main.async {
+                surfaceView.handleSurfaceClosed()
+            }
+            return true
+
+        case GHOSTTY_ACTION_START_SEARCH:
+            guard let surfaceView else { return false }
+            let needle = action.action.start_search.needle.map { String(cString: $0) }
+            DispatchQueue.main.async {
+                var state = surfaceView.searchState
+                state.isActive = true
+                if let needle, !needle.isEmpty { state.needle = needle }
+                surfaceView.searchFocusRequested = true
+                surfaceView.searchState = state
+                // Re-post even if unchanged so an already-open bar takes focus again on Cmd+F.
+                NotificationCenter.default.post(name: .arctyTerminalSearchChanged, object: surfaceView)
+            }
+            return true
+
+        case GHOSTTY_ACTION_END_SEARCH:
+            guard let surfaceView else { return false }
+            DispatchQueue.main.async {
+                surfaceView.searchState = TerminalSearchState()
+            }
+            return true
+
+        case GHOSTTY_ACTION_SEARCH_TOTAL:
+            guard let surfaceView else { return false }
+            let total = Int(action.action.search_total.total)
+            DispatchQueue.main.async {
+                surfaceView.searchState.total = total >= 0 ? total : nil
+            }
+            return true
+
+        case GHOSTTY_ACTION_SEARCH_SELECTED:
+            guard let surfaceView else { return false }
+            let selected = Int(action.action.search_selected.selected)
+            DispatchQueue.main.async {
+                surfaceView.searchState.selected = selected >= 0 ? selected : nil
+            }
+            return true
+
+        case GHOSTTY_ACTION_OPEN_CONFIG:
+            DispatchQueue.main.async {
+                GhosttyRuntime.shared.openConfigFile()
+            }
+            return true
+
+        case GHOSTTY_ACTION_RELOAD_CONFIG:
+            DispatchQueue.main.async {
+                GhosttyRuntime.shared.reloadConfig()
+            }
+            return true
+
+        case GHOSTTY_ACTION_TOGGLE_FULLSCREEN:
+            DispatchQueue.main.async {
+                GhosttyRuntime.shared.onWindowCommand?(.toggleFullscreen)
+            }
+            return true
+
+        case GHOSTTY_ACTION_CLOSE_TAB:
+            DispatchQueue.main.async {
+                GhosttyRuntime.shared.onWindowCommand?(.closeTab)
+            }
+            return true
+
+        case GHOSTTY_ACTION_GOTO_SPLIT:
+            let direction = action.action.goto_split
+            let delta: Int
+            switch direction {
+            case GHOSTTY_GOTO_SPLIT_PREVIOUS, GHOSTTY_GOTO_SPLIT_UP, GHOSTTY_GOTO_SPLIT_LEFT: delta = -1
+            default: delta = 1
+            }
+            DispatchQueue.main.async {
+                GhosttyRuntime.shared.onWindowCommand?(.focusSplit(delta: delta))
             }
             return true
 
@@ -388,26 +564,13 @@ public final class GhosttyRuntime {
 
         var isDir: ObjCBool = false
         if FileManager.default.fileExists(atPath: candidatePath, isDirectory: &isDir) {
+            // Files and folders both open in the Inspector's Files tab: a folder of screenshots
+            // shows as a grid there instead of another Finder window.
             let fileURL = URL(fileURLWithPath: candidatePath)
-            if isDir.boolValue {
-                NSWorkspace.shared.open(fileURL)
-            } else {
-                WorkspaceStore.shared.openFileInPreview(fileURL)
-                GhosttyRuntime.shared.onOpenLocalFile?(fileURL, nil)
-            }
+            WorkspaceStore.shared.revealInFiles(fileURL)
+            GhosttyRuntime.shared.onOpenLocalFile?(fileURL, nil)
             return true
         }
         return false
-    }
-
-    @MainActor
-    private static func postUserNotification(title: String, body: String) {
-        guard Bundle.main.bundlePath.hasSuffix(".app") else { return }
-        let content = UNMutableNotificationContent()
-        content.title = title
-        content.body = body
-        content.sound = .default
-        let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(req)
     }
 }
