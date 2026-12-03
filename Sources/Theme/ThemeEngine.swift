@@ -77,9 +77,10 @@ public final class ThemeEngine: ObservableObject {
                 surfaceTopbar: base,
                 surfaceElevated: hex("#1A1A1E", "#FFFFFF"),
                 surfaceRaised: hex("#29292F", "#FFFFFF"),
-                surfaceHover: hex("#1C1C21", "#E9E9EE"),
-                surfaceSelected: hex("#26262C", "#E1E2E8"),
-                field: hex("#222227", "#EAEAEF"),
+                // Translucent steps so the space tint behind the chrome shows through (Arc-style).
+                surfaceHover: isDark ? NSColor.white.withAlphaComponent(0.055) : NSColor.black.withAlphaComponent(0.045),
+                surfaceSelected: isDark ? NSColor.white.withAlphaComponent(0.095) : NSColor.white.withAlphaComponent(0.85),
+                field: isDark ? NSColor.white.withAlphaComponent(0.07) : NSColor.black.withAlphaComponent(0.05),
                 hairlineBorder: isDark ? NSColor.white.withAlphaComponent(0.07) : NSColor.black.withAlphaComponent(0.07),
                 focusBorder: accent,
                 textPrimary: hex("#F0F0F2", "#111113"),

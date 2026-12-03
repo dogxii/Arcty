@@ -94,7 +94,8 @@ public final class AgentProcessMonitor {
             agentNotifiedAt[paneID] = Date()
             WorkspaceStore.shared.updateRuntime(paneID: paneID) { $0.needsAttention = true }
         }
-        Self.post(identifier: paneID.map { "pane-\($0)" } ?? UUID().uuidString, title: title, body: body, paneID: paneID)
+        Self.post(identifier: paneID.map { "pane-\($0)" } ?? UUID().uuidString, title: title, body: body, paneID: paneID,
+                  agent: paneID.flatMap { WorkspaceStore.shared.state.panes[$0]?.agentCLI } ?? .none)
     }
 
     // MARK: - Polling
@@ -231,7 +232,7 @@ public final class AgentProcessMonitor {
         }
 
         if let notify, !recentlyNotifiedByAgent(paneID) {
-            Self.post(identifier: "pane-\(paneID)", title: notify.title, body: notify.body, paneID: paneID)
+            Self.post(identifier: "pane-\(paneID)", title: notify.title, body: notify.body, paneID: paneID, agent: pane.agentCLI)
         }
     }
 
@@ -251,12 +252,20 @@ public final class AgentProcessMonitor {
 
     public nonisolated static let paneIDUserInfoKey = "arcty.paneID"
 
-    private static func post(identifier: String, title: String, body: String, paneID: String?) {
+    private static func post(identifier: String, title: String, body: String, paneID: String?, agent: AgentCLI = .none) {
         guard Bundle.main.bundlePath.hasSuffix(".app") else { return }
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
         content.sound = .default
+        // The agent's avatar as the thumbnail, so the banner says who is calling at a glance.
+        if agent != .none, let src = AgentMark.pngURL(agent) {
+            let copy = FileManager.default.temporaryDirectory.appendingPathComponent("arcty-\(UUID().uuidString).png")
+            if (try? FileManager.default.copyItem(at: src, to: copy)) != nil,
+               let attachment = try? UNNotificationAttachment(identifier: "agent", url: copy) {
+                content.attachments = [attachment]
+            }
+        }
         if let paneID {
             content.userInfo = [paneIDUserInfoKey: paneID]
             content.threadIdentifier = paneID
@@ -357,6 +366,10 @@ public final class AgentProcessMonitor {
             case "agy", "antigravity": return .agy
             case "opencode": return .opencode
             case "codex": return .codex
+            case "gemini": return .gemini
+            case "copilot": return .copilot
+            case "cursor-agent": return .cursor
+            case "amp": return .amp
             default: continue
             }
         }
@@ -380,6 +393,7 @@ public final class AgentProcessMonitor {
     private nonisolated static let busySignals = [
         "esc to interrupt",
         "esc interrupt",
+        "esc to cancel",
         "ctrl+c to interrupt"
     ]
 

@@ -114,6 +114,7 @@ public struct OmnibarView: View {
     @State private var hoverEnabled = false
     @FocusState private var isFocused: Bool
 
+    @ObservedObject private var launcher = AgentLauncher.shared
     public var onCommand: (OmnibarCommand) -> Void
     public var onDismiss: () -> Void
 
@@ -137,9 +138,11 @@ public struct OmnibarView: View {
         case command(OmnibarCommand)
         case blueprint(SplitBlueprint)
         case worktree(GitWorktreeInfo)
+        case launchAgent(AgentCLI)
 
         var id: String {
             switch self {
+            case .launchAgent(let a): return "agent:\(a.rawValue)"
             case .openDirectory(let p): return "dir:\(p)"
             case .tab(let t, _, _, _, _): return "tab:\(t.id)"
             case .command(let c): return "cmd:\(c.rawValue)"
@@ -210,6 +213,14 @@ public struct OmnibarView: View {
             for cmd in OmnibarCommand.allCases {
                 if let score = FuzzyMatch.score(query: trimmed, in: cmd.title, extra: cmd.keywords) {
                     scored.append((.command(cmd), score + 200))
+                }
+            }
+        }
+
+        if !trimmed.isEmpty {
+            for agent in launcher.installed {
+                if let score = FuzzyMatch.score(query: trimmed, in: "New \(agent.displayName) Tab", extra: "\(agent.executable ?? "") agent start launch") {
+                    scored.append((.launchAgent(agent), score + 250))
                 }
             }
         }
@@ -332,6 +343,21 @@ public struct OmnibarView: View {
             .padding(.horizontal, 16)
             .padding(.top, 14)
             .padding(.bottom, 10)
+
+            // Empty palette: start an agent in one click.
+            if query.isEmpty, !launcher.installed.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(launcher.installed.prefix(6), id: \.self) { agent in
+                        AgentChip(agent: agent, palette: p) {
+                            onDismiss()
+                            store.createAgentTab(agent)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 14)
+                .padding(.bottom, 8)
+            }
 
             ScrollViewReader { proxy in
                 ScrollView(showsIndicators: false) {
@@ -456,17 +482,24 @@ public struct OmnibarView: View {
                 trailing("New tab here", p, show: isSelected)
 
             case .tab(let tab, let title, let detail, let spaceName, let isActive):
-                let pane = store.primaryPane(of: tab)
                 let activity = store.aggregateActivity(of: tab)
+                let agent = tab.rootNode.allTerminalPaneIDs.lazy
+                    .compactMap { store.state.panes[$0]?.agentCLI }.first { $0 != .none }
                 ZStack {
-                    icon(pane?.agentCLI != AgentCLI.none ? "sparkle" : "terminal", p.textSecondary, p)
+                    if let agent {
+                        AgentGlyph(agent: agent, size: 18)
+                    } else {
+                        icon("terminal", p.textSecondary, p)
+                    }
                     if activity == .waiting || activity == .finished || activity == .working {
                         Circle()
                             .fill(activity.dotColor(p))
                             .frame(width: 7, height: 7)
-                            .offset(x: 7, y: -6)
+                            .overlay(Circle().stroke(p.surfaceRaised.swiftUIColor, lineWidth: 1.5))
+                            .offset(x: 8, y: -7)
                     }
                 }
+                .frame(width: 20)
                 Text(title)
                     .font(DS.ui(13.5, .medium))
                     .foregroundColor(p.textPrimary.swiftUIColor)
@@ -499,6 +532,14 @@ public struct OmnibarView: View {
                     .foregroundColor(p.textPrimary.swiftUIColor)
                     .lineLimit(1)
                 detailText("Blueprint · \(bp.root.paneCount) panes", p)
+                Spacer(minLength: 8)
+
+            case .launchAgent(let agent):
+                AgentGlyph(agent: agent, size: 18).frame(width: 20)
+                Text("New \(agent.displayName) Tab")
+                    .font(DS.ui(13.5, .medium))
+                    .foregroundColor(p.textPrimary.swiftUIColor)
+                detailText("Starts \(agent.executable ?? agent.rawValue) in \(WorkspaceStore.folderLabel(for: store.focusedTerminalPane()?.cwd ?? NSHomeDirectory()))", p)
                 Spacer(minLength: 8)
 
             case .worktree(let wt):
@@ -566,7 +607,39 @@ public struct OmnibarView: View {
             _ = store.launchBlueprint(bp)
         case .worktree(let wt):
             _ = store.openOrFocusWorktree(path: wt.path, branch: wt.branch)
+        case .launchAgent(let agent):
+            store.createAgentTab(agent)
         }
+    }
+}
+
+/// "◆ Claude" pill that starts a new tab running that agent.
+private struct AgentChip: View {
+    let agent: AgentCLI
+    let palette: ThemeEngine.Palette
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                AgentGlyph(agent: agent, size: 16)
+                Text(agent.displayName)
+                    .font(DS.ui(12.5, .medium))
+                    .foregroundColor(palette.textPrimary.swiftUIColor)
+            }
+            .padding(.leading, 5)
+            .padding(.trailing, 10)
+            .frame(height: 28)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(hovering ? Color(nsColor: AgentMark.tint(agent)).opacity(0.22) : palette.surfaceHover.swiftUIColor)
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(PressableStyle(scale: 0.95))
+        .onHover { h in withAnimation(DS.quickEase) { hovering = h } }
+        .help("New \(agent.displayName) tab")
     }
 }
 

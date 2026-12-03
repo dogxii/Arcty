@@ -115,7 +115,6 @@ public struct InspectorDrawerView: View {
                 artifactsContent(palette: p)
             }
         }
-        .background(p.surfaceBase.swiftUIColor)
         .onAppear {
             if let pending = store.activePreviewURL {
                 previewURL = pending

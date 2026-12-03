@@ -20,13 +20,15 @@ xattr -cr /Applications/Arcty.app
 
 ## Highlights
 
-- **Browser-like Session Management**: Spaces, Pinned Tabs, drag-and-drop tab reordering, recursive binary Split Panes (`Cmd+D` / `Cmd+Shift+D`), Split **Blueprints** (save & 1-click launch multi-pane agent layouts), Omnibar (`Cmd+L`), and **`Cmd+Shift+T` Undying Tab Restore** (revives closed tabs with live running shells & AI CLIs intact).
+- **Browser-like Session Management**: Spaces (each with its own color that tints the window, Arc-style; right-click a space → Color), Pinned Tabs, drag-and-drop tab reordering, recursive binary Split Panes (`Cmd+D` / `Cmd+Shift+D`), Split **Blueprints** (save & 1-click launch multi-pane agent layouts), Omnibar (`Cmd+L`), and **`Cmd+Shift+T` Undying Tab Restore** (revives closed tabs with live running shells & AI CLIs intact).
 - **Zero-Bloat Tab Sleeping**: Automatically frees `GhosttyKit` Metal VRAM on inactive background tabs while embedded `zmx` (`libghostty-vt`) preserves live processes & scrollback in ~2 MB RAM.
 - **`opencode-rune` Style Review Inspector (`Cmd+\`)**:
   - Live Git Diff viewer (`+add -del`) — click any line to inject `@file#L<n>` or **Shift+Click** a range to inject `@file#L<start>-<end>` directly into your active `codex` / `claude` / `agy` / `opencode` CLI.
   - **`Cmd+Click` anything** in the terminal (OSC 8 links, `file://`, Codex `sandbox:/...`, `@path`, relative/absolute paths — even wrapped across 3–4 lines in narrow splits) to open files directly in the right Preview panel.
   - Zero-WebView native Markdown (with GFM tables & Mermaid flowcharts), Fit/Zoom Image preview, PDFKit/QuickLook preview + `kqueue` hot-reload and automatic artifact discovery (`docs/`, `~/.claude/plans/`, `~/.gemini/antigravity-cli/brain/`).
-- **Multi-Agent CLI & Git Worktree Companion (`codex` / `claude` / `agy` / `opencode`)**:
+- **Multi-Agent CLI & Git Worktree Companion (`claude` / `codex` / `gemini` / `opencode` / `agy` / `copilot` / `cursor-agent` / `amp`)**:
+  - Start an agent in one click: hover **New Tab** in the sidebar, or open the Omnibar, and pick from the agents installed on your Mac. The command is typed into your normal shell, so your PATH and rc files apply and you're back at the prompt when the agent exits.
+  - Every agent has an avatar (sidebar, pane titles, Omnibar, top bar, notifications) that shows its state: a ring chasing round while it works, a breathing amber ring when it waits for you, a blue check when it's done. To use your own icons, put `claude.png` / `.svg` / `.pdf` (named after the agent) in `~/Library/Application Support/Arcty/AgentIcons/` and restart Arcty.
   - Tell agents apart: split panes get a title bar with the agent (`Claude 1`, `Claude 2`, or your own name via `Cmd+Option+R`), its current topic from the terminal title, and folder · branch · port; unfocused splits are dimmed.
   - Know when they need you: each agent is *working*, *waiting for input* or *done*. Claude Code's title mark updates this instantly; other CLIs are read from their screen. Agents that finish or ask for approval out of sight get a sidebar mark, a Dock badge and a notification that jumps to the pane — `Cmd+J` cycles through them.
   - Native **Git Worktree** aggregation in the Sidebar & Omnibar — 1-click switch, split beside, create sibling worktree branches, and safely remove merged worktrees.

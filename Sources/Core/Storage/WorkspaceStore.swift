@@ -6,6 +6,10 @@ public enum AgentCLI: String, Codable, Sendable {
     case agy
     case opencode
     case codex
+    case gemini
+    case copilot
+    case cursor
+    case amp
 }
 
 public enum AgentState: String, Codable, Sendable {
@@ -23,8 +27,24 @@ extension AgentCLI {
         case .agy: return "Antigravity"
         case .opencode: return "opencode"
         case .codex: return "Codex"
+        case .gemini: return "Gemini"
+        case .copilot: return "Copilot"
+        case .cursor: return "Cursor"
+        case .amp: return "Amp"
         }
     }
+
+    /// Executable that starts it from a shell.
+    public var executable: String? {
+        switch self {
+        case .none: return nil
+        case .cursor: return "cursor-agent"
+        default: return rawValue
+        }
+    }
+
+    /// Agents in the order the launcher offers them.
+    public static let launchable: [AgentCLI] = [.claude, .codex, .gemini, .opencode, .agy, .copilot, .cursor, .amp]
 }
 
 /// What a pane is doing, as far as the user cares: drives status dots, headers and the sidebar.
@@ -447,8 +467,20 @@ public final class WorkspaceStore: ObservableObject {
         save()
     }
 
-    public func createSpace(name: String, rootDirectory: String? = nil, accentHex: String = "#7AA2F7") {
-        let space = Space(name: name, accentHex: accentHex, rootDirectory: rootDirectory)
+    /// Space colors (Arc-style): the chrome takes on the active space's color.
+    public static let spaceColors: [(name: String, hex: String)] = [
+        ("Blue", "#2B8FFF"), ("Indigo", "#5E5CE6"), ("Purple", "#AF52DE"), ("Pink", "#FF375F"),
+        ("Red", "#FF453A"), ("Orange", "#FF9F0A"), ("Yellow", "#FFD60A"), ("Green", "#30D158"),
+        ("Teal", "#40C8E0"), ("Graphite", "#8E8E93")
+    ]
+
+    public func createSpace(name: String, rootDirectory: String? = nil, accentHex: String? = nil) {
+        // A new space gets the first color no other space uses, so spaces are told apart at a glance.
+        let used = Set(state.spaces.map { $0.accentHex.uppercased() })
+        let hex = accentHex
+            ?? Self.spaceColors.first(where: { !used.contains($0.hex.uppercased()) })?.hex
+            ?? Self.spaceColors[state.spaces.count % Self.spaceColors.count].hex
+        let space = Space(name: name, accentHex: hex, rootDirectory: rootDirectory)
         state.spaces.append(space)
         _ = createTab(in: space.id, cwd: rootDirectory, title: name)
     }
@@ -582,6 +614,34 @@ public final class WorkspaceStore: ObservableObject {
         list.removeAll { $0.id == id }
         state.blueprints = list
         save()
+    }
+
+    public func setSpaceColor(spaceID: String, hex: String) {
+        guard let idx = state.spaces.firstIndex(where: { $0.id == spaceID }) else { return }
+        state.spaces[idx].accentHex = hex
+        save()
+    }
+
+    /// Text to type into a pane's shell when its terminal first starts. Runtime only: a restored
+    /// session must not re-run it.
+    private var pendingInput: [String: String] = [:]
+
+    func takePendingInput(for paneID: String) -> String? {
+        pendingInput.removeValue(forKey: paneID)
+    }
+
+    /// New tab that starts an agent. The command is typed into the user's normal login shell, just
+    /// as if they had typed it: their PATH / rc setup applies, it lands in shell history, and the
+    /// pane drops back to the shell when the agent exits instead of closing.
+    @discardableResult
+    public func createAgentTab(_ agent: AgentCLI, cwd: String? = nil, command: String? = nil) -> WorkspaceTab? {
+        guard let exe = agent.executable else { return nil }
+        let tab = createTab(cwd: cwd ?? focusedTerminalPane()?.cwd, title: agent.displayName)
+        if let paneID = tab.rootNode.allTerminalPaneIDs.first {
+            pendingInput[paneID] = (command ?? exe) + "\n"
+            state.panes[paneID]?.agentCLI = agent
+        }
+        return tab
     }
 
     public func renameSpace(spaceID: String, name: String) {

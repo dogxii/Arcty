@@ -31,7 +31,8 @@ public final class TabSleepingController {
         for paneID: String,
         spaceID: String,
         workingDirectory: String,
-        initialCommand: String? = nil
+        initialCommand: String? = nil,
+        initialInput: @autoclosure () -> String? = nil
     ) -> TerminalSurfaceView {
         lastVisibleAt[paneID] = Date()
         if let existing = surfaces[paneID], !existing.isSleeping, existing.surface != nil {
@@ -43,7 +44,8 @@ public final class TabSleepingController {
             paneID: paneID,
             spaceID: spaceID,
             workingDirectory: workingDirectory,
-            initialCommand: initialCommand
+            initialCommand: initialCommand,
+            initialInput: initialInput()
         )
         view.setVisible(true)
         surfaces[paneID] = view

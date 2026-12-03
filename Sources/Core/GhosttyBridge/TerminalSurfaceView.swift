@@ -13,6 +13,8 @@ public final class TerminalSurfaceView: NSView {
     public nonisolated let sessionName: String
     public var workingDirectory: String
     public var initialCommand: String?
+    /// Typed into the shell once the surface starts (e.g. "claude\n" for a new agent tab).
+    private var initialInput: String?
 
     public nonisolated(unsafe) private(set) var surface: ghostty_surface_t?
     public private(set) var isSleeping: Bool = false
@@ -44,13 +46,15 @@ public final class TerminalSurfaceView: NSView {
         paneID: String,
         spaceID: String,
         workingDirectory: String,
-        initialCommand: String? = nil
+        initialCommand: String? = nil,
+        initialInput: String? = nil
     ) {
         self.paneID = paneID
         self.spaceID = spaceID
         self.sessionName = ZmxSessionManager.makeSessionName(paneID: paneID)
         self.workingDirectory = workingDirectory
         self.initialCommand = initialCommand
+        self.initialInput = initialInput
         // Non-zero initial frame so Metal.zig creates valid IOSurfaceLayer immediately
         super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
         registerForDraggedTypes([.fileURL, .string])
@@ -98,10 +102,14 @@ public final class TerminalSurfaceView: NSView {
 
         let cwdPtr = strdup(cwdStr)
         let cmdPtr = strdup(attachCmd)
+        let inputPtr = initialInput.flatMap { strdup($0) }
+        initialInput = nil
         defer {
             free(cwdPtr)
             free(cmdPtr)
+            if let inputPtr { free(inputPtr) }
         }
+        if let inputPtr { cfg.initial_input = UnsafePointer(inputPtr) }
         cfg.working_directory = UnsafePointer(cwdPtr)
         cfg.command = UnsafePointer(cmdPtr)
 

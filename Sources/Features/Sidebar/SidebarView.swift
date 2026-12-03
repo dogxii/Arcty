@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 public struct SidebarView: View {
     @ObservedObject var store: WorkspaceStore
     @ObservedObject var theme: ThemeEngine
+    @ObservedObject private var launcher = AgentLauncher.shared
 
     public var onNewTab: () -> Void
     public var onCreateSpace: () -> Void
@@ -18,6 +19,7 @@ public struct SidebarView: View {
     public var onCreateWorktree: (String) -> Void
     public var onRemoveWorktree: (String, GitWorktreeInfo) -> Void
     public var onSplitWithDirectory: (String) -> Void
+    public var onNewAgentTab: (AgentCLI) -> Void = { _ in }
 
     @State private var draggedTabID: String?
     @State private var dropTargetTabID: String?
@@ -123,7 +125,6 @@ public struct SidebarView: View {
 
             footer(palette: p)
         }
-        .background(p.surfaceBase.swiftUIColor)
         .onAppear { refreshWorktrees() }
         .onChange(of: activeCwdKey) { _, _ in refreshWorktrees() }
     }
@@ -142,7 +143,8 @@ public struct SidebarView: View {
                             HStack(spacing: 6) {
                                 Circle()
                                     .fill((NSColor(hex: space.accentHex) ?? p.accent).swiftUIColor)
-                                    .frame(width: 7, height: 7)
+                                    .frame(width: 8, height: 8)
+                                    .shadow(color: (NSColor(hex: space.accentHex) ?? p.accent).swiftUIColor.opacity(isSelected ? 0.6 : 0), radius: 3)
                                 Text(space.name)
                                     .font(DS.ui(12.5, isSelected ? .semibold : .medium))
                                     .lineLimit(1)
@@ -163,6 +165,19 @@ public struct SidebarView: View {
                         .contextMenu {
                             Button("Rename Space…") {
                                 onRenameSpace(space.id)
+                            }
+                            Menu("Color") {
+                                ForEach(WorkspaceStore.spaceColors, id: \.hex) { swatch in
+                                    Button {
+                                        withAnimation(DS.ease) { store.setSpaceColor(spaceID: space.id, hex: swatch.hex) }
+                                    } label: {
+                                        if swatch.hex.caseInsensitiveCompare(space.accentHex) == .orderedSame {
+                                            Label(swatch.name, systemImage: "checkmark")
+                                        } else {
+                                            Text(swatch.name)
+                                        }
+                                    }
+                                }
                             }
                             if store.state.spaces.count > 1 {
                                 Divider()
@@ -189,7 +204,7 @@ public struct SidebarView: View {
     }
 
     private func newTabRow(palette p: ThemeEngine.Palette) -> some View {
-        NewTabRow(palette: p, action: onNewTab)
+        NewTabRow(palette: p, agents: launcher.installed, action: onNewTab, launch: onNewAgentTab)
     }
 
     /// Group label in sentence case (PawKit: no tracked caps, no dividers). Optional disclosure
@@ -511,38 +526,86 @@ private struct HoverRow<Content: View>: View {
     }
 }
 
-/// Arc-style "+ New Tab" row closing the tab list.
+/// Arc-style "+ New Tab" row closing the tab list. On hover it offers the installed agents:
+/// one click opens a new tab already running Claude / Codex / ….
 private struct NewTabRow: View {
     let palette: ThemeEngine.Palette
+    let agents: [AgentCLI]
+    let action: () -> Void
+    let launch: (AgentCLI) -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button(action: action) {
+                HStack(spacing: 9) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .frame(width: 24)
+                    Text("New Tab")
+                        .font(DS.ui(13))
+                    Spacer(minLength: 4)
+                    if hovering && agents.isEmpty {
+                        KeyCap(text: "⌘T", palette: palette)
+                            .transition(.opacity)
+                    }
+                }
+                .foregroundColor(hovering ? palette.textSecondary.swiftUIColor : palette.textMuted.swiftUIColor)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressableStyle(scale: 0.98))
+            .help("New Tab (⌘T)")
+
+            if hovering {
+                HStack(spacing: 3) {
+                    ForEach(Array(agents.prefix(5).enumerated()), id: \.element) { idx, agent in
+                        AgentLaunchButton(agent: agent, palette: palette) { launch(agent) }
+                            .transition(.scale(scale: 0.5).combined(with: .opacity)
+                                .animation(DS.spring.delay(Double(idx) * 0.03)))
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.trailing, -4)
+        .frame(height: 32)
+        .background(
+            RoundedRectangle(cornerRadius: DS.radiusMedium, style: .continuous)
+                .fill(hovering ? palette.surfaceHover.swiftUIColor : .clear)
+        )
+        .onHover { h in withAnimation(DS.spring) { hovering = h } }
+        .contextMenu {
+            Button("New Tab", action: action)
+            if !agents.isEmpty {
+                Divider()
+                ForEach(agents, id: \.self) { agent in
+                    Button("New \(agent.displayName) Tab") { launch(agent) }
+                }
+            }
+        }
+    }
+}
+
+/// Agent avatar that lifts on hover; starts a new tab running that agent.
+struct AgentLaunchButton: View {
+    let agent: AgentCLI
+    let palette: ThemeEngine.Palette
+    var size: CGFloat = 20
     let action: () -> Void
     @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 9) {
-                Image(systemName: "plus")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .frame(width: 16)
-                Text("New Tab")
-                    .font(DS.ui(13))
-                Spacer(minLength: 4)
-                if hovering {
-                    KeyCap(text: "⌘T", palette: palette)
-                        .transition(.opacity)
-                }
-            }
-            .foregroundColor(hovering ? palette.textSecondary.swiftUIColor : palette.textMuted.swiftUIColor)
-            .padding(.horizontal, 8)
-            .frame(height: 32)
-            .background(
-                RoundedRectangle(cornerRadius: DS.radiusMedium, style: .continuous)
-                    .fill(hovering ? palette.surfaceHover.swiftUIColor : .clear)
-            )
-            .contentShape(Rectangle())
+            AgentGlyph(agent: agent, size: size)
+                .shadow(color: Color(nsColor: AgentMark.tint(agent)).opacity(hovering ? 0.55 : 0), radius: 6, y: 2)
+                .scaleEffect(hovering ? 1.12 : 1)
+                .offset(y: hovering ? -1 : 0)
+                .frame(width: size + 6, height: size + 6)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(PressableStyle(scale: 0.98))
-        .onHover { hovering = $0 }
-        .animation(DS.quickEase, value: hovering)
+        .buttonStyle(PressableStyle(scale: 0.9))
+        .onHover { h in withAnimation(DS.spring) { hovering = h } }
+        .help("New \(agent.displayName) tab")
     }
 }
 
@@ -631,10 +694,16 @@ private struct SidebarTabRow: View {
         default: break
         }
         return HStack(spacing: 7) {
-            Circle()
-                .fill(pane.activity.dotColor(palette))
-                .frame(width: 6, height: 6)
-                .frame(width: 16)
+            Group {
+                if pane.agentCLI != .none {
+                    AgentAvatar(agent: pane.agentCLI, activity: pane.activity, size: 13, palette: palette)
+                } else {
+                    Circle()
+                        .fill(pane.activity.dotColor(palette))
+                        .frame(width: 6, height: 6)
+                }
+            }
+            .frame(width: 24)
             Text(name)
                 .font(DS.ui(12, isFocused ? .semibold : .regular))
                 .foregroundColor(isFocused ? palette.textPrimary.swiftUIColor : palette.textSecondary.swiftUIColor)
@@ -650,7 +719,7 @@ private struct SidebarTabRow: View {
         }
         .padding(.leading, 8)
         .padding(.trailing, 8)
-        .frame(height: 22)
+        .frame(height: 24)
         .contentShape(Rectangle())
         .onTapGesture { store.focusPane(pane.id) }
         .help("\(name) — \(WorkspaceStore.folderLabel(for: pane.cwd))")
@@ -667,7 +736,7 @@ private struct SidebarTabRow: View {
     private var mainRow: some View {
         HStack(spacing: 9) {
             statusIndicator
-                .frame(width: 16)
+                .frame(width: 24)
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(displayTitle)
@@ -736,6 +805,22 @@ private struct SidebarTabRow: View {
 
     @ViewBuilder
     private var statusIndicator: some View {
+        if let agent = primaryAgent {
+            AgentAvatar(agent: agent, activity: activity, size: 18, palette: palette)
+                .help(activity == .waiting ? "Waiting for your input" : activity == .finished ? "Finished while you were away" : activity == .working ? "Working" : agent.displayName)
+        } else {
+            plainIndicator
+        }
+    }
+
+    /// The agent the row is "about": the focused pane's agent, else the first agent in the tab.
+    private var primaryAgent: AgentCLI? {
+        if let a = primaryPane?.agentCLI, a != .none { return a }
+        return tab.rootNode.allTerminalPaneIDs.lazy.compactMap { store.state.panes[$0]?.agentCLI }.first { $0 != .none }
+    }
+
+    @ViewBuilder
+    private var plainIndicator: some View {
         switch activity {
         case .waiting, .finished, .working:
             Circle()
@@ -743,7 +828,7 @@ private struct SidebarTabRow: View {
                 .frame(width: 7, height: 7)
                 .help(activity == .waiting ? "Waiting for your input" : activity == .finished ? "Finished while you were away" : "Working")
         case .busy, .idle:
-            Image(systemName: primaryPane?.agentCLI != AgentCLI.none ? "sparkle" : (tab.isPinned ? "pin" : "terminal"))
+            Image(systemName: tab.isPinned ? "pin" : "terminal")
                 .font(.system(size: 11.5, weight: .regular))
                 .foregroundColor(isSelected ? palette.textSecondary.swiftUIColor : palette.textMuted.swiftUIColor)
         }

@@ -355,6 +355,7 @@ private final class PassthroughView: NSView {
 /// What a pane header shows. Built by MainWindowController from PaneMetadata.
 public struct PaneHeaderInfo: Equatable {
     public var activity: PaneActivity
+    public var agent: AgentCLI = .none
     /// "Claude", "Claude 2", a custom name, the running job or the folder.
     public var name: String
     /// Status word and/or agent topic: "Needs input · Fix login bug".
@@ -371,6 +372,7 @@ final class PaneHeaderView: NSView {
     var onClose: (() -> Void)?
 
     private let dot = CALayer()
+    private let avatar = AgentAvatarView(tileSize: 14)
     private let nameLabel = NSTextField(labelWithString: "")
     private let detailLabel = NSTextField(labelWithString: "")
     private let locationLabel = NSTextField(labelWithString: "")
@@ -386,6 +388,7 @@ final class PaneHeaderView: NSView {
         layer?.addSublayer(bottomLine)
         layer?.addSublayer(dot)
         dot.cornerRadius = 3.5
+        addSubview(avatar)
 
         nameLabel.font = .systemFont(ofSize: 12, weight: .semibold)
         detailLabel.font = .systemFont(ofSize: 12)
@@ -426,6 +429,12 @@ final class PaneHeaderView: NSView {
         layer?.backgroundColor = (focused ? lifted : palette.terminalBg).cgColor
         bottomLine.backgroundColor = palette.hairlineBorder.cgColor
         nameLabel.textColor = focused ? palette.textPrimary : palette.textSecondary
+        let hasAgent = info.agent != .none
+        avatar.isHidden = !hasAgent
+        dot.isHidden = hasAgent
+        if hasAgent {
+            avatar.configure(agent: info.agent, activity: info.activity, palette: palette, chrome: focused ? lifted : palette.terminalBg)
+        }
         locationLabel.textColor = palette.textMuted
         dot.backgroundColor = Self.dotColor(info.activity, palette: palette).cgColor
         switch info.activity {
@@ -469,7 +478,9 @@ final class PaneHeaderView: NSView {
         bottomLine.frame = CGRect(x: 0, y: 0, width: bounds.width, height: 1)
         CATransaction.commit()
 
-        let x0: CGFloat = 24
+        let avatarSize = avatar.intrinsicContentSize
+        avatar.frame = NSRect(x: 5, y: floor(midY - avatarSize.height / 2), width: avatarSize.width, height: avatarSize.height)
+        let x0: CGFloat = (info?.agent ?? .none) != .none ? 29 : 24
         let right: CGFloat = bounds.width - 10
         // cellSize is the exact width the text needs; intrinsicContentSize runs a few points short
         // and truncates short names ("Claud…").

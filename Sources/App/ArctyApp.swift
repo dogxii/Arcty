@@ -40,6 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             controller.focusActiveTerminal()
             Self.applyDebugHooks(controller)
         }
+        AgentLauncher.shared.refresh()
     }
 
     /// Development aid for screenshot-based UI checks, only honoured in a non-default profile:
@@ -53,6 +54,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if panels.contains("inspector"), !WorkspaceStore.shared.state.inspectorVisible { controller.toggleInspector() }
         if panels.contains("composer") { controller.toggleComposer() }
         if panels.contains("omnibar") { controller.toggleOmnibar(initialQuery: env["ARCTY_DEBUG_QUERY"] ?? "") }
+        // `ARCTY_DEBUG_LAUNCH="<command>"` opens a Claude tab running <command> (e.g. the fake agent).
+        if let cmd = env["ARCTY_DEBUG_LAUNCH"], !cmd.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { controller.newAgentTab(.claude, command: cmd) }
+        }
         if panels.contains("jump") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 14) { controller.jumpToAttention() }
         }

@@ -37,6 +37,10 @@ public final class MainWindowController: NSWindowController {
     private let centerContainer = NSView()
     /// Soft card shadow behind the terminal stage (the stage itself clips its corners).
     private let stageShadow = NSView()
+    /// Arc-style wash of the active space's color behind the chrome.
+    private let spaceTint = CAGradientLayer()
+    private let spaceTintView = NSView()
+    private var lastSpaceTintHex: String?
     private let splitContainer = SplitContainerView()
     private var composerHost: NSHostingView<PromptComposerView>?
     private let rightDivider = HairlineDividerView(splitID: "inspector", axis: .horizontal)
@@ -117,7 +121,7 @@ public final class MainWindowController: NSWindowController {
         rootView.addSubview(topHairline)
 
         // Sidebar
-        let sidebar = SidebarView(
+        var sidebar = SidebarView(
             store: store,
             theme: theme,
             onNewTab: { [weak self] in self?.newTab() },
@@ -134,6 +138,7 @@ public final class MainWindowController: NSWindowController {
                 _ = self.store.splitFocusedPane(axis: .horizontal, cwd: dir)
             }
         )
+        sidebar.onNewAgentTab = { [weak self] agent in self?.newAgentTab(agent) }
         sidebarHost = NSHostingView(rootView: sidebar)
         rootView.addSubview(sidebarHost)
 
@@ -296,6 +301,8 @@ public final class MainWindowController: NSWindowController {
         window?.appearance = NSAppearance(named: p.isDark ? .darkAqua : .aqua)
         window?.backgroundColor = p.surfaceTopbar
         rootView.layer?.backgroundColor = p.surfaceBase.cgColor
+        lastSpaceTintHex = nil
+        updateSpaceTint()
         centerContainer.layer?.backgroundColor = p.terminalBg.cgColor
         centerContainer.layer?.borderColor = (p.isDark ? NSColor.white.withAlphaComponent(0.07) : NSColor.black.withAlphaComponent(0.06)).cgColor
         if let shadowLayer = stageShadow.layer {
@@ -340,9 +347,45 @@ public final class MainWindowController: NSWindowController {
         }
     }
 
+    /// Tints the chrome with the active space's color; animates when switching spaces.
+    private func updateSpaceTint() {
+        let p = theme.palette
+        let hex = store.state.spaces.first(where: { $0.id == store.state.activeSpaceID })?.accentHex ?? "#2B8FFF"
+        guard hex != lastSpaceTintHex else { return }
+        let animate = lastSpaceTintHex != nil
+        lastSpaceTintHex = hex
+        if spaceTintView.superview == nil {
+            // Layer-hosting view at the bottom of the stack; AppKit owns the other sublayers.
+            spaceTintView.layer = spaceTint
+            spaceTintView.wantsLayer = true
+            spaceTint.startPoint = CGPoint(x: 0, y: 1)
+            spaceTint.endPoint = CGPoint(x: 0.9, y: 0.1)
+            spaceTint.locations = [0, 0.45, 1]
+            rootView.addSubview(spaceTintView, positioned: .below, relativeTo: nil)
+            spaceTintView.frame = rootView.bounds
+        }
+        let color = NSColor(hex: hex) ?? p.accent
+        let strong = p.isDark ? 0.20 : 0.16
+        let colors = [
+            color.withAlphaComponent(strong).cgColor,
+            color.withAlphaComponent(strong * 0.35).cgColor,
+            color.withAlphaComponent(strong * 0.12).cgColor
+        ]
+        CATransaction.begin()
+        if animate {
+            CATransaction.setAnimationDuration(0.4)
+            CATransaction.setAnimationTimingFunction(DS.caEase())
+        } else {
+            CATransaction.setDisableActions(true)
+        }
+        spaceTint.colors = colors
+        CATransaction.commit()
+    }
+
     public func layoutZones() {
         let bounds = rootView.bounds
         guard bounds.width > 0, bounds.height > 0 else { return }
+        spaceTintView.frame = bounds
 
         let hitStrip: CGFloat = 9
         let bodyHeight = max(100, bounds.height - topBarHeight)
@@ -399,6 +442,7 @@ public final class MainWindowController: NSWindowController {
         }
 
         updatePaneHeaders()
+        updateSpaceTint()
         updateDockBadge()
         markVisiblePanesSeen()
 
@@ -429,7 +473,8 @@ public final class MainWindowController: NSWindowController {
                     for: paneID,
                     spaceID: tab.spaceID,
                     workingDirectory: cwd,
-                    initialCommand: meta?.initialCommand
+                    initialCommand: meta?.initialCommand,
+                    initialInput: self.store.takePendingInput(for: paneID)
                 )
                 view.onFocusGained = { [weak self] focusedPaneID in
                     guard let self, let activeTabID = self.store.state.activeTabID,
@@ -487,7 +532,7 @@ public final class MainWindowController: NSWindowController {
         if let port = pane.listeningPorts.first {
             location.append(pane.listeningPorts.count > 1 ? ":\(port) +\(pane.listeningPorts.count - 1)" : ":\(port)")
         }
-        return PaneHeaderInfo(activity: pane.activity, name: name, detail: detail, location: location.joined(separator: " · "))
+        return PaneHeaderInfo(activity: pane.activity, agent: pane.agentCLI, name: name, detail: detail, location: location.joined(separator: " · "))
     }
 
     /// Panes on screen while Arcty is frontmost count as seen: drop their "finished" badge and
@@ -598,6 +643,11 @@ public final class MainWindowController: NSWindowController {
 
     @objc public func newTab(_ sender: Any? = nil) {
         _ = store.createTab()
+    }
+
+    /// New tab already running `agent` (falls back to a shell when the agent exits).
+    public func newAgentTab(_ agent: AgentCLI, command: String? = nil) {
+        store.createAgentTab(agent, command: command)
     }
 
     /// Cmd+W. Closing a whole tab is undoable (Cmd+Shift+T keeps its processes alive), but closing
