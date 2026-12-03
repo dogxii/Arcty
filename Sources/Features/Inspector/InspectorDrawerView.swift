@@ -21,6 +21,9 @@ public struct InspectorDrawerView: View {
     @State private var selectedDiffFile: String?
     @State private var diffLines: [DiffLine] = []
     @State private var diffLoaded = false
+    @State private var refreshInFlight = false
+    @State private var lastRefreshEnd = Date.distantPast
+    @State private var lastRefreshCost: TimeInterval = 0
     @State private var selectionStartLine: Int?
     @State private var selectionEndLine: Int?
     @State private var filesListExpanded: Bool = true
@@ -112,6 +115,10 @@ public struct InspectorDrawerView: View {
         // Agents edit files behind our back: keep the review list live while the app is in front.
         .onReceive(Timer.publish(every: 3, on: .main, in: .common).autoconnect()) { _ in
             guard NSApp.isActive, activeTab != .preview else { return }
+            // Back off in big repos: never overlap, and wait at least 4× the last run's cost
+            // so a 2 s `git status` in a monorepo doesn't run back-to-back.
+            guard !refreshInFlight,
+                  Date().timeIntervalSince(lastRefreshEnd) >= max(2.5, lastRefreshCost * 4) else { return }
             refreshCurrentTab()
         }
         // ...and catch up immediately when the user switches back to Arcty.
@@ -493,10 +500,15 @@ public struct InspectorDrawerView: View {
 
     private func refreshCurrentTab() {
         let cwd = activeCwd
+        refreshInFlight = true
+        let started = Date()
         DispatchQueue.global(qos: .userInitiated).async {
             let snap = GitInspectorService.loadRepoSnapshot(at: cwd)
             let artifacts = Self.scanRecentArtifacts(cwd: cwd)
             DispatchQueue.main.async {
+                self.refreshInFlight = false
+                self.lastRefreshEnd = Date()
+                self.lastRefreshCost = self.lastRefreshEnd.timeIntervalSince(started)
                 guard cwd == self.activeCwd else { return }
                 if self.repoSnapshot != snap { self.repoSnapshot = snap }
                 if self.discoveredArtifacts != artifacts { self.discoveredArtifacts = artifacts }

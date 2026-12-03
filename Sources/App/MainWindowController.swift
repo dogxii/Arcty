@@ -95,7 +95,7 @@ public final class MainWindowController: NSWindowController {
         window.contentView = rootView
 
         // Unified TopBar
-        let topBar = TopBarView(
+        var topBar = TopBarView(
             store: store,
             theme: theme,
             uiState: topBarUIState,
@@ -106,6 +106,7 @@ public final class MainWindowController: NSWindowController {
             onToggleComposer: { [weak self] in self?.toggleComposer() },
             onToggleInspector: { [weak self] in self?.toggleInspector() }
         )
+        topBar.onJumpToAttention = { [weak self] in self?.jumpToAttention() }
         topBarHost = NSHostingView(rootView: topBar)
         topBarHost.safeAreaRegions = []
         rootView.addSubview(topBarHost)
@@ -510,6 +511,32 @@ public final class MainWindowController: NSWindowController {
         }
     }
 
+    /// ⌘J: cycles through panes whose agent waits for input (first) or finished unseen.
+    @objc public func jumpToAttention(_ sender: Any? = nil) {
+        var waiting: [String] = []
+        var finished: [String] = []
+        for space in store.state.spaces {
+            for tab in store.orderedTabs(in: space.id) {
+                for paneID in tab.rootNode.allTerminalPaneIDs {
+                    switch store.state.panes[paneID]?.activity {
+                    case .waiting: waiting.append(paneID)
+                    case .finished: finished.append(paneID)
+                    default: break
+                    }
+                }
+            }
+        }
+        let candidates = waiting + finished
+        guard !candidates.isEmpty else {
+            NSSound.beep()
+            return
+        }
+        let current = store.focusedTerminalPane()?.id
+        let next = current.flatMap { candidates.firstIndex(of: $0) }.map { candidates[($0 + 1) % candidates.count] }
+            ?? candidates[0]
+        revealPane(next)
+    }
+
     @objc public func renameFocusedPane(_ sender: Any? = nil) {
         guard let tab = store.activeTab else { return }
         promptRenamePane(leafID: tab.focusedLeafID)
@@ -813,6 +840,7 @@ public final class MainWindowController: NSWindowController {
         case .reopenClosedTab: reopenClosedTab()
         case .renameTab: renameActiveTab()
         case .renamePane: renameFocusedPane()
+        case .jumpToAttention: jumpToAttention()
         case .saveBlueprint:
             if let tabID = store.state.activeTabID { promptSaveBlueprint(tabID) }
         case .toggleSidebar: toggleSidebar()

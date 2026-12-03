@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Commands the Omnibar can run; executed by MainWindowController.
 public enum OmnibarCommand: String, CaseIterable, Identifiable, Sendable {
-    case newTab, newSpace, newWorktree, splitRight, splitDown, closePane, reopenClosedTab, renameTab, renamePane
+    case newTab, newSpace, newWorktree, splitRight, splitDown, closePane, reopenClosedTab, renameTab, renamePane, jumpToAttention
     case saveBlueprint, toggleSidebar, toggleInspector, toggleComposer
     case biggerText, smallerText, resetText, openConfig, reloadConfig
 
@@ -19,6 +19,7 @@ public enum OmnibarCommand: String, CaseIterable, Identifiable, Sendable {
         case .reopenClosedTab: return "Reopen Closed Tab"
         case .renameTab: return "Rename Tab…"
         case .renamePane: return "Rename Pane…"
+        case .jumpToAttention: return "Jump to Agent Needing Attention"
         case .saveBlueprint: return "Save Layout as Blueprint…"
         case .toggleSidebar: return "Toggle Sidebar"
         case .toggleInspector: return "Toggle Review Inspector"
@@ -42,6 +43,7 @@ public enum OmnibarCommand: String, CaseIterable, Identifiable, Sendable {
         case .reopenClosedTab: return "arrow.uturn.backward"
         case .renameTab: return "pencil"
         case .renamePane: return "character.cursor.ibeam"
+        case .jumpToAttention: return "bell.badge"
         case .saveBlueprint: return "square.split.2x2"
         case .toggleSidebar: return "sidebar.left"
         case .toggleInspector: return "sidebar.right"
@@ -64,6 +66,7 @@ public enum OmnibarCommand: String, CaseIterable, Identifiable, Sendable {
         case .reopenClosedTab: return "⇧⌘T"
         case .renameTab: return "⇧⌘R"
         case .renamePane: return "⌥⌘R"
+        case .jumpToAttention: return "⌘J"
         case .toggleSidebar: return "⌘B"
         case .toggleInspector: return "⌘\\"
         case .toggleComposer: return "⌘E"
@@ -88,6 +91,7 @@ public enum OmnibarCommand: String, CaseIterable, Identifiable, Sendable {
         case .reopenClosedTab: return "undo restore trash"
         case .renameTab: return "title name"
         case .renamePane: return "split title name label agent"
+        case .jumpToAttention: return "waiting done finished claude codex agent next notification"
         case .saveBlueprint: return "layout template"
         case .toggleInspector: return "diff review git preview changes"
         case .toggleComposer: return "prompt multiline input"
@@ -166,11 +170,17 @@ public struct OmnibarView: View {
             let title = store.displayTitle(for: tab)
             let pane = store.primaryPane(of: tab)
             let cwd = pane?.cwd ?? ""
-            let detail = Self.tildify(cwd)
+            // Every pane counts: typing "login" finds the Claude working on "Fix login bug".
+            let panes = tab.rootNode.allTerminalPaneIDs.compactMap { store.state.panes[$0] }
+            let topics = panes.compactMap(\.agentTopic)
+            let detail = topics.first.map { "\($0) · \(Self.tildify(cwd))" } ?? Self.tildify(cwd)
             let spaceName = store.state.spaces.count > 1
                 ? store.state.spaces.first(where: { $0.id == tab.spaceID })?.name
                 : nil
-            let haystack = [title, cwd, pane?.gitBranch ?? "", pane?.agentCLI.rawValue ?? "", spaceName ?? ""]
+            let paneWords = panes.flatMap { p in
+                [p.agentCLI == .none ? "" : p.agentCLI.rawValue, p.customName ?? "", p.runningCommand ?? ""]
+            }
+            let haystack = ([title, cwd, pane?.gitBranch ?? "", spaceName ?? ""] + topics + paneWords)
                 .joined(separator: " ")
             let isActive = tab.id == store.state.activeTabID
             if trimmed.isEmpty {
@@ -188,6 +198,9 @@ public struct OmnibarView: View {
             // A few everyday commands so the empty palette is useful, not just a tab list.
             var suggested: [OmnibarCommand] = [.newTab, .splitRight, .toggleInspector, .newSpace]
             if !store.state.closedTabs.isEmpty { suggested.insert(.reopenClosedTab, at: 1) }
+            if store.state.panes.values.contains(where: { $0.activity == .waiting || $0.activity == .finished }) {
+                suggested.insert(.jumpToAttention, at: 0)
+            }
             for (i, cmd) in suggested.enumerated() {
                 scored.append((.command(cmd), -100 - i))
             }

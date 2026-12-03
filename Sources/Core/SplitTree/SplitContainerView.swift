@@ -435,7 +435,7 @@ final class PaneHeaderView: NSView {
         }
     }
 
-    static func dotColor(_ activity: PaneActivity, palette: ThemeEngine.Palette) -> NSColor {
+    nonisolated static func dotColor(_ activity: PaneActivity, palette: ThemeEngine.Palette) -> NSColor {
         switch activity {
         case .working: return palette.greenRunning
         case .waiting: return palette.amberWaiting

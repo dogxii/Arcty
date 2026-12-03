@@ -1,0 +1,29 @@
+#!/bin/bash
+# Fake Claude Code for testing Arcty's agent tracking without spending API usage.
+#
+#   PATH="$PWD/scripts/dev/bin:$PATH" claude "Fix login bug" 10 ask
+#
+# Arguments: <topic> [seconds of work, default 6] [ask|done, default ask]
+# Mimics what Arcty keys off: the terminal title mark (◐/◑ alternating while working, ✳ at rest),
+# the "esc to interrupt" status line, and an approval prompt ("Do you want to proceed?").
+# Detection matches argv[0], so the script must be invoked as `claude`.
+topic="$1"; work="${2:-6}"; mode="${3:-ask}"
+printf '\033]0;✳ Claude Code\007'; echo "Claude Code (fake)"; sleep 1
+for ((i=0; i<work; i++)); do
+  if (( i % 2 )); then m='◑'; else m='◐'; fi
+  printf '\033]0;%s %s\007' "$m" "$topic"
+  printf '\r✻ Working on: %s… (%ds · esc to interrupt)  ' "$topic" "$i"
+  sleep 1
+done
+printf '\033]0;✳ %s\007' "$topic"; printf "\r\033[K"
+echo
+if [ "$mode" = ask ]; then
+  echo "╭─ Bash command ─╮"; echo "  rm -rf build/"; echo "Do you want to proceed?"; echo "❯ 1. Yes"; echo "  2. No"
+  read -r _
+  printf '\033]0;◐ %s\007' "$topic"; echo "✻ Continuing… (esc to interrupt)"; sleep 4
+  printf '\033]0;✳ %s\007' "$topic"; echo "Done."
+else
+  echo "Done."
+fi
+printf '> '
+read -r _

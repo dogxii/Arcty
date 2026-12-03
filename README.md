@@ -25,7 +25,8 @@ xattr -cr /Applications/Arcty.app
   - **`Cmd+Click` anything** in the terminal (OSC 8 links, `file://`, Codex `sandbox:/...`, `@path`, relative/absolute paths — even wrapped across 3–4 lines in narrow splits) to open files directly in the right Preview panel.
   - Zero-WebView native Markdown (with GFM tables & Mermaid flowcharts), Fit/Zoom Image preview, PDFKit/QuickLook preview + `kqueue` hot-reload and automatic artifact discovery (`docs/`, `~/.claude/plans/`, `~/.gemini/antigravity-cli/brain/`).
 - **Multi-Agent CLI & Git Worktree Companion (`codex` / `claude` / `agy` / `opencode`)**:
-  - Real process-tree CLI detection, amber waiting-for-input rings, and desktop notifications.
+  - Tell agents apart: split panes get a title bar with the agent (`Claude 1`, `Claude 2`, or your own name via `Cmd+Option+R`), its current topic from the terminal title, and folder · branch · port; unfocused splits are dimmed.
+  - Know when they need you: each agent is *working*, *waiting for input* or *done*. Claude Code's title mark updates this instantly; other CLIs are read from their screen. Agents that finish or ask for approval out of sight get a sidebar mark, a Dock badge and a notification that jumps to the pane — `Cmd+J` cycles through them.
   - Native **Git Worktree** aggregation in the Sidebar & Omnibar — 1-click switch, split beside, create sibling worktree branches, and safely remove merged worktrees.
   - Topbar `[● :port]` pills (left-click open in browser, right-click kill port process).
   - **`Cmd+E` Native Multi-line Prompt Composer** (AppKit `NSTextView`, clean CJK IME & `Cmd+Enter` bracketed paste) + clipboard screenshot auto-save paste.
@@ -37,8 +38,11 @@ xattr -cr /Applications/Arcty.app
 | `Cmd+T` / `Cmd+W` / `Cmd+Shift+T` | New Tab / Close Pane or Tab / Reopen Closed Tab (with live `zmx` process) |
 | `Cmd+D` / `Cmd+Shift+D` | Split Right / Split Down |
 | `Cmd+[` / `Cmd+]` | Cycle Split Pane Focus |
+| `Cmd+J` | Jump to the next agent waiting for input or done |
+| `Cmd+Shift+R` / `Cmd+Option+R` | Rename Tab / Rename Pane |
+| `Cmd+F` / `Cmd+G` / `Cmd+Shift+G` | Find in terminal / Next / Previous match |
 | `Cmd+Shift+[` / `Cmd+Shift+]` / `Cmd+1..9` | Switch Tabs |
-| `Cmd+L` | Omnibar (Tabs, Paths, Blueprints, Git Worktrees) |
+| `Cmd+L` | Omnibar: tabs (also by agent topic), commands (`>`), paths, blueprints, worktrees |
 | `Cmd+B` / `Cmd+\` | Toggle Left Sidebar / Toggle Right Review Inspector |
 | `Cmd+E` | Toggle Native Multi-line Prompt Composer |
 | `Cmd+Click` | Open URL in browser, directory in Finder, or file in Right Preview |
@@ -73,6 +77,8 @@ open build/Arcty.app
 # Build distributable DMG installer (build/Arcty-arm64.dmg)
 ./scripts/package_dmg.sh
 ```
+
+Development: `ARCTY_PROFILE=dev` keeps state (`~/Library/Application Support/Arcty-dev`) and zmx sessions (`arctydev-*`) separate from your everyday Arcty, e.g. `open --env ARCTY_PROFILE=dev build/Arcty.app`. To exercise agent tracking without spending API usage, run the fake agent in a pane: `PATH="$PWD/scripts/dev/bin:$PATH" claude "Fix login bug" 10 ask`.
 
 ## License
 

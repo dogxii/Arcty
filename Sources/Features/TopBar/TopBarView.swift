@@ -22,6 +22,15 @@ public struct TopBarView: View {
     public var onSplitVertical: () -> Void
     public var onToggleComposer: () -> Void
     public var onToggleInspector: () -> Void
+    public var onJumpToAttention: () -> Void = {}
+
+    /// Panes outside the current tab whose agent waits for input or finished unseen.
+    private var attentionCount: Int {
+        let visible = store.visiblePaneIDs
+        return store.state.panes.values.filter {
+            !visible.contains($0.id) && ($0.activity == .waiting || $0.activity == .finished)
+        }.count
+    }
 
     public init(
         store: WorkspaceStore = .shared,
@@ -127,12 +136,12 @@ public struct TopBarView: View {
                         .cornerRadius(4)
                     }
 
-                    if let agent = activePane?.agentCLI, agent != .none {
+                    if let pane = activePane, pane.agentCLI != .none {
                         HStack(spacing: 4) {
                             Circle()
-                                .fill(activePane?.agentState == .waitingForInput ? p.amberWaiting.swiftUIColor : p.greenRunning.swiftUIColor)
+                                .fill(pane.activity.dotColor(p))
                                 .frame(width: 5, height: 5)
-                            Text(agent.rawValue)
+                            Text(pane.agentCLI.rawValue)
                                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
                         }
                         .foregroundColor(p.accent.swiftUIColor)
@@ -144,6 +153,25 @@ public struct TopBarView: View {
 
                     ForEach(activeTabPorts.prefix(4), id: \.self) { port in
                         PortPill(port: port, palette: p)
+                    }
+
+                    // Agents elsewhere that wait for you or finished unseen; click cycles to them (⌘J).
+                    if attentionCount > 0 {
+                        Button(action: onJumpToAttention) {
+                            HStack(spacing: 4) {
+                                Image(systemName: "bell.badge.fill")
+                                    .font(.system(size: 9))
+                                Text(verbatim: attentionCount == 1 ? "1 agent needs you" : "\(attentionCount) agents need you")
+                                    .font(.system(size: 10, weight: .semibold))
+                            }
+                            .foregroundColor(p.amberWaiting.swiftUIColor)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(p.amberWaiting.swiftUIColor.opacity(0.14))
+                            .cornerRadius(4)
+                        }
+                        .buttonStyle(.plain)
+                        .help("Jump to it (⌘J)")
                     }
                 }
 

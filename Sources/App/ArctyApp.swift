@@ -43,7 +43,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     /// Development aid for screenshot-based UI checks, only honoured in a non-default profile:
-    /// `ARCTY_DEBUG_SHOW=omnibar,inspector,composer` opens those panels at launch and
+    /// `ARCTY_DEBUG_SHOW=omnibar,inspector,composer` opens those panels at launch (`jump` runs ⌘J
+    /// after 14 s) and
     /// `ARCTY_DEBUG_QUERY` pre-fills the Omnibar.
     private static func applyDebugHooks(_ controller: MainWindowController) {
         guard AppProfile.name != nil else { return }
@@ -52,6 +53,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if panels.contains("inspector"), !WorkspaceStore.shared.state.inspectorVisible { controller.toggleInspector() }
         if panels.contains("composer") { controller.toggleComposer() }
         if panels.contains("omnibar") { controller.toggleOmnibar(initialQuery: env["ARCTY_DEBUG_QUERY"] ?? "") }
+        if panels.contains("jump") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 14) { controller.jumpToAttention() }
+        }
         if panels.contains("search") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
                 controller.findInTerminal()
@@ -161,6 +165,8 @@ enum MainMenuBuilder {
             item("Split Down", #selector(MWC.splitVertical(_:)), "d", [.command, .shift], target: c),
             item("Previous Split", #selector(MWC.focusPrevSplit(_:)), "[", target: c),
             item("Next Split", #selector(MWC.focusNextSplit(_:)), "]", target: c),
+            .separator(),
+            item("Jump to Agent Needing Attention", #selector(MWC.jumpToAttention(_:)), "j", target: c),
             .separator(),
             item("Previous Tab", #selector(MWC.selectPrevTab(_:)), "[", [.command, .shift], target: c),
             item("Next Tab", #selector(MWC.selectNextTab(_:)), "]", [.command, .shift], target: c)

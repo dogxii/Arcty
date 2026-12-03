@@ -624,13 +624,7 @@ private struct SidebarTabRow: View {
     }
 
     static func dotColor(_ activity: PaneActivity, palette: ThemeEngine.Palette) -> Color {
-        switch activity {
-        case .working: return palette.greenRunning.swiftUIColor
-        case .waiting: return palette.amberWaiting.swiftUIColor
-        case .finished: return palette.accent.swiftUIColor
-        case .busy: return palette.textSecondary.swiftUIColor
-        case .idle: return palette.textMuted.swiftUIColor.opacity(0.55)
-        }
+        activity.dotColor(palette)
     }
 
     static func detailColor(_ activity: PaneActivity, palette: ThemeEngine.Palette) -> Color {
@@ -772,5 +766,12 @@ private struct SidebarTabRow: View {
                 .foregroundColor(isSelected ? palette.accent.swiftUIColor : palette.textMuted.swiftUIColor)
                 .frame(width: 12)
         }
+    }
+}
+
+extension PaneActivity {
+    /// Status dot colour shared by sidebar, top bar and pane headers.
+    func dotColor(_ palette: ThemeEngine.Palette) -> Color {
+        Color(nsColor: PaneHeaderView.dotColor(self, palette: palette))
     }
 }
