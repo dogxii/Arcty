@@ -197,6 +197,7 @@ public struct SidebarView: View {
             }
             .buttonStyle(GhostButtonStyle(palette: p))
             .help("New Space from Folder… (⇧⌘N)")
+            .accessibilityLabel("New Space from Folder")
         }
         .padding(.horizontal, 8)
         .padding(.top, 8)
@@ -245,6 +246,7 @@ public struct SidebarView: View {
                 }
                 .buttonStyle(GhostButtonStyle(palette: p))
                 .help("New Git Worktree… (⌥⌘N)")
+                .accessibilityLabel("New Git Worktree")
             }
         }
         .padding(.leading, 8)
@@ -258,31 +260,35 @@ public struct SidebarView: View {
     private func footer(palette p: ThemeEngine.Palette) -> some View {
         let zmxMissing = ZmxSessionManager.shared.executablePath == nil
         if !store.state.closedTabs.isEmpty || zmxMissing {
-            HStack(spacing: 8) {
-                if !store.state.closedTabs.isEmpty {
-                    Button {
-                        _ = store.reopenLastClosedTab()
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "arrow.uturn.backward")
-                                .font(.system(size: 11, weight: .medium))
-                            Text(verbatim: store.state.closedTabs.count == 1
-                                 ? "Reopen closed tab"
-                                 : "Reopen closed tab (\(store.state.closedTabs.count))")
-                                .font(DS.ui(12))
-                        }
-                        .padding(.horizontal, 8)
-                        .frame(height: 26)
-                    }
-                    .buttonStyle(GhostButtonStyle(palette: p))
-                    .help("Reopen Closed Tab (⇧⌘T)")
-                } else {
-                    Label("zmx not found — sessions end when Arcty quits", systemImage: "exclamationmark.triangle.fill")
+            VStack(alignment: .leading, spacing: 4) {
+                if zmxMissing {
+                    Label("Tabs close when you quit Arcty. Reinstall Arcty to keep them running.", systemImage: "exclamationmark.triangle.fill")
                         .font(DS.ui(11.5))
                         .foregroundColor(p.amberWaiting.swiftUIColor)
-                        .lineLimit(2)
+                        .lineLimit(3)
+                        .padding(.horizontal, 8)
                 }
-                Spacer(minLength: 0)
+                HStack(spacing: 8) {
+                    if !store.state.closedTabs.isEmpty {
+                        Button {
+                            _ = store.reopenLastClosedTab()
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "arrow.uturn.backward")
+                                    .font(.system(size: 11, weight: .medium))
+                                Text(verbatim: store.state.closedTabs.count == 1
+                                     ? "Reopen closed tab"
+                                     : "Reopen closed tab (\(store.state.closedTabs.count))")
+                                    .font(DS.ui(12))
+                            }
+                            .padding(.horizontal, 8)
+                            .frame(height: 26)
+                        }
+                        .buttonStyle(GhostButtonStyle(palette: p))
+                        .help("Reopen Closed Tab (⇧⌘T)")
+                    }
+                    Spacer(minLength: 0)
+                }
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 8)
@@ -363,7 +369,7 @@ public struct SidebarView: View {
             Button("Open in New Tab") {
                 _ = store.createTab(in: store.state.activeSpaceID, cwd: wt.path, title: wt.branch)
             }
-            Button("Split Beside Active Pane") {
+            Button("Open in Split") {
                 onSplitWithDirectory(wt.path)
             }
             Button("Reveal in Finder") {
@@ -393,7 +399,7 @@ public struct SidebarView: View {
                     .foregroundColor(p.textSecondary.swiftUIColor)
                     .lineLimit(1)
                 Spacer(minLength: 4)
-                Text(verbatim: "\(bp.root.paneCount) panes")
+                Text(verbatim: bp.root.paneCount == 1 ? "1 pane" : "\(bp.root.paneCount) panes")
                     .font(DS.ui(11))
                     .foregroundColor(p.textMuted.swiftUIColor)
             }
@@ -403,9 +409,27 @@ public struct SidebarView: View {
                 _ = store.launchBlueprint(bp)
             }
             Divider()
-            Button("Delete Blueprint", role: .destructive) {
-                store.deleteBlueprint(id: bp.id)
+            Button("Delete Blueprint…", role: .destructive) {
+                confirmDeleteBlueprint(bp)
             }
+        }
+    }
+
+    private func confirmDeleteBlueprint(_ bp: SplitBlueprint) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Delete Blueprint “\(bp.name)”?"
+        alert.informativeText = "Tabs you opened from it stay open."
+        alert.addButton(withTitle: "Delete Blueprint").hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+        let store = store
+        let done: (NSApplication.ModalResponse) -> Void = { response in
+            if response == .alertFirstButtonReturn { store.deleteBlueprint(id: bp.id) }
+        }
+        if let window = NSApp.keyWindow {
+            alert.beginSheetModal(for: window, completionHandler: done)
+        } else {
+            done(alert.runModal())
         }
     }
 
@@ -665,12 +689,7 @@ private struct SidebarTabRow: View {
         guard let pane = primaryPane else { return displayTitle }
         var parts = [WorkspaceStore.folderLabel(for: pane.cwd)]
         if let branch = pane.gitBranch, !branch.isEmpty { parts.append(branch) }
-        switch activity {
-        case .waiting: parts.append("needs your input")
-        case .finished: parts.append("finished while you were away")
-        case .working: parts.append("working")
-        default: break
-        }
+        if activity != .busy, let word = activity.statusWord { parts.append(word) }
         return parts.joined(separator: " · ") + "\nDouble-click to rename"
     }
 
@@ -729,6 +748,10 @@ private struct SidebarTabRow: View {
         .contentShape(Rectangle())
         .onTapGesture { store.focusPane(pane.id) }
         .help("\(name) — \(WorkspaceStore.folderLabel(for: pane.cwd))")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([name, detail.isEmpty ? nil : detail, pane.activity.statusWord].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityAddTraits(isFocused ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { store.focusPane(pane.id) }
     }
 
     private var mainRow: some View {
@@ -791,19 +814,34 @@ private struct SidebarTabRow: View {
             Button("Duplicate Tab") {
                 store.duplicateTab(tabID: tab.id)
             }
-            Button("Save Layout as Blueprint…") {
+            Button("Save Tab as Blueprint…") {
                 onSaveBlueprint()
             }
             Divider()
-            Button("Close Tab", role: .destructive, action: onClose)
+            // Not destructive: ⇧⌘T brings it back.
+            Button("Close Tab", action: onClose)
         }
+        // VoiceOver / Full Keyboard Access: one element per tab, "Fix login bug, Claude, needs you".
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityTitle)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { store.selectTab(tab.id) }
+        .accessibilityAction(named: "Rename Tab", onRename)
+        .accessibilityAction(named: "Close Tab", onClose)
+    }
+
+    private var accessibilityTitle: String {
+        var parts = [rowTitle]
+        if let agent = primaryAgent { parts.append(agent.displayName) }
+        if let word = activity.statusWord { parts.append(word) }
+        return parts.joined(separator: ", ")
     }
 
     @ViewBuilder
     private var statusIndicator: some View {
         if let agent = primaryAgent {
             AgentAvatar(agent: agent, activity: activity, size: 18, palette: palette)
-                .help(activity == .waiting ? "Waiting for your input" : activity == .finished ? "Finished while you were away" : activity == .working ? "Working" : agent.displayName)
+                .help([agent.displayName, activity.statusWord].compactMap { $0 }.joined(separator: " · "))
         } else {
             plainIndicator
         }
@@ -817,12 +855,23 @@ private struct SidebarTabRow: View {
 
     @ViewBuilder
     private var plainIndicator: some View {
+        // Shape as well as colour: "!" needs you, check done, dot working.
         switch activity {
-        case .waiting, .finished, .working:
+        case .waiting:
+            Image(systemName: "exclamationmark.circle.fill")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(activity.dotColor(palette))
+                .help("Needs you")
+        case .finished:
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(activity.dotColor(palette))
+                .help("Done")
+        case .working:
             Circle()
                 .fill(activity.dotColor(palette))
                 .frame(width: 7, height: 7)
-                .help(activity == .waiting ? "Waiting for your input" : activity == .finished ? "Finished while you were away" : "Working")
+                .help("Working")
         case .busy, .idle:
             Image(systemName: tab.isPinned ? "pin" : "terminal")
                 .font(.system(size: 11.5, weight: .regular))
@@ -832,6 +881,17 @@ private struct SidebarTabRow: View {
 }
 
 extension PaneActivity {
+    /// The one word for each state, everywhere (sidebar, headers, notifications, iPhone).
+    var statusWord: String? {
+        switch self {
+        case .waiting: return "needs you"
+        case .working: return "working"
+        case .finished: return "done"
+        case .busy: return "running a command"
+        case .idle: return nil
+        }
+    }
+
     /// Status dot colour shared by sidebar, top bar and pane headers.
     func dotColor(_ palette: ThemeEngine.Palette) -> Color {
         Color(nsColor: PaneHeaderView.dotColor(self, palette: palette))

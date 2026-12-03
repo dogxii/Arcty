@@ -77,9 +77,11 @@ public final class MainWindowController: NSWindowController {
         win.isMovableByWindowBackground = false
         win.minSize = NSSize(width: 760, height: 500)
         win.tabbingMode = .disallowed
-        if !win.setFrameAutosaveName("ArctyMainWindow") {
-            win.center()
-        }
+        // Closing it with Settings still open keeps the app running; the Dock brings it back.
+        win.isReleasedWhenClosed = false
+        // Centered on first launch; a saved frame (autosave) replaces this afterwards.
+        win.center()
+        win.setFrameAutosaveName("ArctyMainWindow")
 
         super.init(window: win)
         setupHierarchy()
@@ -369,7 +371,7 @@ public final class MainWindowController: NSWindowController {
         let strength = ArctySettings.shared.spaceTint
         let key = "\(hex)|\(strength.rawValue)|\(p.isDark)"
         guard key != lastSpaceTintKey else { return }
-        let animate = lastSpaceTintKey != nil
+        let animate = lastSpaceTintKey != nil && !Motion.reduced
         lastSpaceTintKey = key
         if spaceTintView.superview == nil {
             // Layer-hosting view at the bottom of the stack; AppKit owns the other sublayers.
@@ -461,6 +463,7 @@ public final class MainWindowController: NSWindowController {
         updatePaneHeaders()
         updateSpaceTint()
         updateDockBadge()
+        updateWindowTitle()
         markVisiblePanesSeen()
 
         let tab = store.activeTab
@@ -518,6 +521,16 @@ public final class MainWindowController: NSWindowController {
         }
     }
 
+    /// The title bar hides it, but the Window menu, Mission Control, the Dock and VoiceOver use it.
+    private func updateWindowTitle() {
+        guard let window else { return }
+        let pane = store.focusedTerminalPane()
+        let tabTitle = store.activeTab.map { store.displayTitle(for: $0) } ?? "Arcty"
+        let folder = pane.map { WorkspaceStore.folderLabel(for: $0.cwd) }
+        let title = folder.map { $0 == tabTitle ? tabTitle : "\(tabTitle) — \($0)" } ?? tabTitle
+        if window.title != title { window.title = title }
+    }
+
     // MARK: - Pane identity & attention
 
     private func updatePaneHeaders() {
@@ -544,7 +557,7 @@ public final class MainWindowController: NSWindowController {
         let folder = WorkspaceStore.folderLabel(for: pane.cwd)
         var detail: String?
         switch pane.activity {
-        case .waiting: detail = "Needs input"
+        case .waiting: detail = "Needs you"
         case .finished: detail = "Done"
         default: break
         }
@@ -669,7 +682,16 @@ public final class MainWindowController: NSWindowController {
     // MARK: - User Actions & Shortcuts
 
     @objc public func newTab(_ sender: Any? = nil) {
+        bringToFront()
         _ = store.createTab(cwd: store.preferredNewTabDirectory())
+    }
+
+    /// Shows the main window (it may be closed or behind Settings) and makes it key.
+    public func bringToFront() {
+        guard let window else { return }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        showWindow(nil)
+        window.makeKeyAndOrderFront(nil)
     }
 
     @objc public func showSettings(_ sender: Any? = nil) {
@@ -692,14 +714,19 @@ public final class MainWindowController: NSWindowController {
     /// Cmd+W. Closing a whole tab is undoable (Cmd+Shift+T keeps its processes alive), but closing
     /// one split kills its session immediately — so ask first if something is still running there.
     @objc public func closeActiveTab(_ sender: Any? = nil) {
+        // ⌘W while Settings, About or another window is in front closes that window.
+        if sender is NSMenuItem, let key = NSApp.keyWindow, key !== window {
+            key.performClose(sender)
+            return
+        }
         guard let tab = store.activeTab else { return }
         let isSplitClose = tab.rootNode.allLeafIDs.count > 1
         if isSplitClose, ArctySettings.shared.confirmClosingBusyPane,
            let pane = store.focusedTerminalPane(), let window, let busy = pane.busyDescription {
             let alert = NSAlert()
             alert.alertStyle = .warning
-            alert.messageText = "Close this pane?"
-            alert.informativeText = "\(busy) is still running in it. Closing the pane ends the process."
+            alert.messageText = "Stop “\(busy)” and Close This Pane?"
+            alert.informativeText = "Closing the pane ends the process. Closed tabs can be reopened, but closed panes can't."
             alert.addButton(withTitle: "Close Pane")
             alert.addButton(withTitle: "Cancel")
             alert.beginSheetModal(for: window) { [weak self] response in
@@ -733,11 +760,13 @@ public final class MainWindowController: NSWindowController {
     }
 
     @objc public func newSpace(_ sender: Any? = nil) {
+        bringToFront()
         promptCreateSpace()
     }
 
     /// Creates a worktree for the repository of the focused pane (or the space's root folder).
     @objc public func newWorktree(_ sender: Any? = nil) {
+        bringToFront()
         let space = store.state.spaces.first(where: { $0.id == store.state.activeSpaceID })
         let candidates = [store.focusedTerminalPane()?.cwd, space?.rootDirectory].compactMap { $0 }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -749,8 +778,8 @@ public final class MainWindowController: NSWindowController {
                         self.promptCreateWorktree(repoRoot: root)
                     } else {
                         let alert = NSAlert()
-                        alert.messageText = "Not a Git Repository"
-                        alert.informativeText = "cd into a Git repository in the focused pane, then try again."
+                        alert.messageText = "Can't Create a Worktree Here"
+                        alert.informativeText = "The focused pane isn't in a Git repository. Switch to a folder inside a repository, then try again."
                         alert.beginSheetModal(for: window)
                     }
                 }
@@ -812,6 +841,7 @@ public final class MainWindowController: NSWindowController {
     }
 
     @objc public func reopenClosedTab(_ sender: Any? = nil) {
+        bringToFront()
         _ = store.reopenLastClosedTab()
     }
 
@@ -837,6 +867,14 @@ public final class MainWindowController: NSWindowController {
 
     @objc public func selectNextTab(_ sender: Any? = nil) {
         store.selectAdjacentTab(delta: 1)
+    }
+
+    @objc public func selectPrevSpace(_ sender: Any? = nil) {
+        store.selectAdjacentSpace(delta: -1)
+    }
+
+    @objc public func selectNextSpace(_ sender: Any? = nil) {
+        store.selectAdjacentSpace(delta: 1)
     }
 
     @objc public func selectTabByNumber(_ sender: NSMenuItem) {
@@ -877,7 +915,7 @@ public final class MainWindowController: NSWindowController {
     private func rebuildComposerHost() {
         composerHost?.removeFromSuperview()
         let pane = store.focusedTerminalPane()
-        let label = pane.map { "\($0.agentCLI == .none ? "terminal" : $0.agentCLI.rawValue) · \(URL(fileURLWithPath: $0.cwd).lastPathComponent)" } ?? "active pane"
+        let label = pane.map { "\($0.agentCLI == .none ? "Terminal" : $0.agentCLI.displayName) · \(WorkspaceStore.folderLabel(for: $0.cwd))" } ?? "Focused pane"
         let view = PromptComposerView(
             theme: theme,
             initialDraft: composerDraft,
@@ -976,7 +1014,7 @@ public final class MainWindowController: NSWindowController {
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
         panel.prompt = "Create Space"
-        panel.message = "Choose a project or Git Worktree folder for the new Space"
+        panel.message = "Choose a folder for the new space. Its tabs open there."
         panel.beginSheetModal(for: window!) { [weak self] response in
             guard response == .OK, let url = panel.url else { return }
             Task { @MainActor in
@@ -994,7 +1032,10 @@ public final class MainWindowController: NSWindowController {
         alert.accessoryView = field
         alert.addButton(withTitle: "Rename")
         alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        let guardEmpty = AlertFieldGuard(field: field, button: alert.buttons[0])
         alert.beginSheetModal(for: window) { [weak self] response in
+            _ = guardEmpty
             guard response == .alertFirstButtonReturn else { return }
             Task { @MainActor in
                 self?.store.renameSpace(spaceID: spaceID, name: field.stringValue)
@@ -1034,7 +1075,13 @@ public final class MainWindowController: NSWindowController {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Delete Space “\(space.name)”?"
-        alert.informativeText = "Its \(tabCount) tab\(tabCount == 1 ? "" : "s") will be closed. You can still reopen them with ⇧⌘T for 30 minutes."
+        let minutes = ArctySettings.shared.keepClosedTabsMinutes
+        let formatter = DateComponentsFormatter()
+        formatter.unitsStyle = .full
+        formatter.allowedUnits = [.day, .hour, .minute]
+        let span = formatter.string(from: TimeInterval(minutes * 60))
+        let reopen = span.map { " You can reopen them with ⇧⌘T for \($0)." } ?? ""
+        alert.informativeText = (tabCount == 1 ? "Its tab will be closed." : "Its \(tabCount) tabs will be closed.") + reopen
         alert.addButton(withTitle: "Delete Space")
         alert.addButton(withTitle: "Cancel")
         alert.beginSheetModal(for: window) { [weak self] response in
@@ -1054,15 +1101,18 @@ public final class MainWindowController: NSWindowController {
     private func promptSaveBlueprint(_ tabID: String) {
         guard let window, let tab = store.state.tabs.first(where: { $0.id == tabID }) else { return }
         let alert = NSAlert()
-        alert.messageText = "Save Layout as Blueprint"
-        alert.informativeText = "Saves this tab's split layout, directories, and active agent CLIs for 1-click launch."
+        alert.messageText = "Save Tab as Blueprint"
+        alert.informativeText = "Saves this tab's panes, folders and agents so you can open the same setup from the sidebar."
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
-        field.placeholderString = "e.g. Codex + Agy Dual Review"
-        field.stringValue = tab.title
+        field.placeholderString = "e.g. Codex + Claude Review"
+        field.stringValue = store.displayTitle(for: tab)
         alert.accessoryView = field
         alert.addButton(withTitle: "Save Blueprint")
         alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        let guardEmpty = AlertFieldGuard(field: field, button: alert.buttons[0])
         alert.beginSheetModal(for: window) { [weak self] response in
+            _ = guardEmpty
             guard response == .alertFirstButtonReturn else { return }
             Task { @MainActor in
                 self?.store.saveBlueprint(name: field.stringValue, fromTabID: tabID)
@@ -1074,13 +1124,16 @@ public final class MainWindowController: NSWindowController {
         guard let window else { return }
         let alert = NSAlert()
         alert.messageText = "New Git Worktree"
-        alert.informativeText = "Creates an isolated sibling worktree in \(URL(fileURLWithPath: repoRoot).deletingLastPathComponent().path) and opens a terminal tab in it."
+        alert.informativeText = "Creates the branch in its own folder in \((URL(fileURLWithPath: repoRoot).deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath) and opens it in a new tab."
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
         field.placeholderString = "Branch name (e.g. feat/agent-review)"
         alert.accessoryView = field
-        alert.addButton(withTitle: "Create & Open")
+        alert.addButton(withTitle: "Create Worktree")
         alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        let guardEmpty = AlertFieldGuard(field: field, button: alert.buttons[0])
         alert.beginSheetModal(for: window) { [weak self] response in
+            _ = guardEmpty
             guard response == .alertFirstButtonReturn else { return }
             let branch = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !branch.isEmpty else { return }
@@ -1093,8 +1146,8 @@ public final class MainWindowController: NSWindowController {
                     case .failure(let err):
                         let errAlert = NSAlert()
                         errAlert.alertStyle = .warning
-                        errAlert.messageText = "Failed to Create Worktree"
-                        errAlert.informativeText = err.localizedDescription
+                        errAlert.messageText = "Couldn't Create “\(branch)”"
+                        errAlert.informativeText = GitWorktreeService.friendlyReason(for: err) ?? "Git said: \(err.localizedDescription)"
                         errAlert.beginSheetModal(for: window)
                     }
                 }
@@ -1107,8 +1160,8 @@ public final class MainWindowController: NSWindowController {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Remove Worktree “\(worktree.branch)”?"
-        alert.informativeText = "Directory: \(worktree.path)\n\nUncommitted changes will block removal unless forced."
-        alert.addButton(withTitle: "Remove")
+        alert.informativeText = "Deletes the folder \((worktree.path as NSString).abbreviatingWithTildeInPath). The branch is kept. A worktree with uncommitted changes can't be removed."
+        alert.addButton(withTitle: "Remove Worktree")
         alert.addButton(withTitle: "Cancel")
         alert.beginSheetModal(for: window) { [weak self] response in
             guard response == .alertFirstButtonReturn else { return }
@@ -1122,8 +1175,8 @@ public final class MainWindowController: NSWindowController {
                     case .failure(let err):
                         let errAlert = NSAlert()
                         errAlert.alertStyle = .warning
-                        errAlert.messageText = "Could Not Remove Worktree"
-                        errAlert.informativeText = err.localizedDescription
+                        errAlert.messageText = "Couldn't Remove “\(worktree.branch)”"
+                        errAlert.informativeText = GitWorktreeService.friendlyReason(for: err) ?? "Git said: \(err.localizedDescription)"
                         errAlert.beginSheetModal(for: window)
                     }
                 }
@@ -1149,5 +1202,80 @@ public final class MainWindowController: NSWindowController {
                 _ = ZmxSessionManager.shared.sendText("\r", to: pane.zmxSessionName, bracketedPaste: false)
             }
         }
+    }
+}
+
+// MARK: - Menu validation
+
+extension MainWindowController: NSMenuItemValidation {
+    public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        guard let action = menuItem.action else { return true }
+        let mainIsKey = NSApp.keyWindow === window && window?.attachedSheet == nil
+        let tab = store.activeTab
+        let splitCount = tab?.rootNode.allLeafIDs.count ?? 0
+
+        switch action {
+        // Work from anywhere (they bring the main window forward).
+        case #selector(showSettings(_:)), #selector(openGhosttyConfig(_:)), #selector(reloadGhosttyConfig(_:)),
+             #selector(openProjectPage(_:)), #selector(jumpToAttention(_:)):
+            return true
+        case #selector(newTab(_:)), #selector(newSpace(_:)), #selector(newWorktree(_:)):
+            return window?.attachedSheet == nil
+        case #selector(reopenClosedTab(_:)):
+            return window?.attachedSheet == nil && !store.state.closedTabs.isEmpty
+        case #selector(closeActiveTab(_:)):
+            if let key = NSApp.keyWindow, key !== window {
+                menuItem.title = "Close Window"
+                return key.styleMask.contains(.closable) && key.attachedSheet == nil
+            }
+            menuItem.title = splitCount > 1 ? "Close Pane" : "Close Tab"
+            return mainIsKey && tab != nil
+        case #selector(toggleSidebar(_:)):
+            menuItem.title = store.state.sidebarVisible ? "Hide Sidebar" : "Show Sidebar"
+            return mainIsKey
+        case #selector(toggleInspector(_:)):
+            menuItem.title = store.state.inspectorVisible ? "Hide Inspector" : "Show Inspector"
+            return mainIsKey
+        case #selector(toggleComposer(_:)):
+            menuItem.title = isComposerVisible ? "Hide Prompt Composer" : "Prompt Composer…"
+            return mainIsKey
+        case #selector(focusPrevSplit(_:)), #selector(focusNextSplit(_:)):
+            return mainIsKey && splitCount > 1
+        case #selector(selectPrevTab(_:)), #selector(selectNextTab(_:)):
+            return mainIsKey && store.orderedTabs(in: store.state.activeSpaceID).count > 1
+        case #selector(selectPrevSpace(_:)), #selector(selectNextSpace(_:)):
+            return mainIsKey && store.state.spaces.count > 1
+        case #selector(selectTabByNumber(_:)):
+            return mainIsKey && menuItem.tag <= store.orderedTabs(in: store.state.activeSpaceID).count
+        case #selector(findNext(_:)), #selector(findPrevious(_:)):
+            return mainIsKey && focusedSurfaceView()?.searchState.isActive == true
+        case #selector(findInTerminal(_:)), #selector(increaseFontSize(_:)), #selector(decreaseFontSize(_:)),
+             #selector(resetFontSize(_:)), #selector(splitHorizontal(_:)), #selector(splitVertical(_:)),
+             #selector(renameActiveTab(_:)), #selector(renameFocusedPane(_:)):
+            return mainIsKey && tab != nil
+        default:
+            return mainIsKey
+        }
+    }
+}
+
+/// Keeps an alert's confirm button disabled while its text field is empty.
+@MainActor
+final class AlertFieldGuard: NSObject, NSTextFieldDelegate {
+    private weak var button: NSButton?
+
+    init(field: NSTextField, button: NSButton) {
+        self.button = button
+        super.init()
+        field.delegate = self
+        update(field)
+    }
+
+    func controlTextDidChange(_ notification: Notification) {
+        if let field = notification.object as? NSTextField { update(field) }
+    }
+
+    private func update(_ field: NSTextField) {
+        button?.isEnabled = !field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 }

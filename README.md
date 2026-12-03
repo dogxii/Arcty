@@ -12,11 +12,18 @@ A lightweight, native macOS terminal workspace (`macOS 14.0+`) combining **Arc-s
 
 ## Download (Alpha)
 
-Download `Arcty-arm64.dmg` from [GitHub Releases](https://github.com/dogxii/Arcty/releases), drag **Arcty.app** to **Applications**, and (since Alpha builds are ad-hoc signed without Apple notarization yet) run once if macOS Gatekeeper prompts:
+Download `Arcty-arm64.dmg` from [GitHub Releases](https://github.com/dogxii/Arcty/releases) and drag **Arcty.app** to **Applications**. Alpha builds aren't notarized by Apple yet, so if macOS says the app can't be opened, run this once. It removes the quarantine flag macOS puts on downloaded apps:
 
 ```bash
 xattr -cr /Applications/Arcty.app
 ```
+
+## Getting Started
+
+1. Open Arcty. You start in a terminal tab in your home folder.
+2. Start an agent: hover **New Tab** in the sidebar and pick Claude, Codex or another agent you have installed, or press `Cmd+T` for a plain shell.
+3. Keep working elsewhere. When an agent needs you or is done, its tab gets a mark and you get a notification; `Cmd+J` takes you there.
+4. Optional: pair your iPhone in **Settings › iPhone** to see and answer your agents with Arcty Remote.
 
 ## Highlights
 
@@ -31,7 +38,7 @@ xattr -cr /Applications/Arcty.app
   - Start an agent in one click: hover **New Tab** in the sidebar, or open the Omnibar, and pick from the agents installed on your Mac. The command is typed into your normal shell, so your PATH and rc files apply and you're back at the prompt when the agent exits.
   - Every agent has an avatar (sidebar, pane titles, Omnibar, top bar, notifications) that shows its state: a ring chasing round while it works, a breathing amber ring when it waits for you, a blue check when it's done. Agent logos come from [lobe-icons](https://github.com/lobehub/lobe-icons) (MIT; see `Resources/AgentIcons/NOTICE.md` — the marks belong to their owners). To use your own, put `claude.png` / `.svg` / `.pdf` (named after the agent) in `~/Library/Application Support/Arcty/AgentIcons/` and restart Arcty.
   - Tell agents apart: split panes get a title bar with the agent (`Claude 1`, `Claude 2`, or your own name via `Cmd+Option+R`), its current topic from the terminal title, and folder · branch · port; unfocused splits are dimmed.
-  - Know when they need you: each agent is *working*, *waiting for input* or *done*. Claude Code's title mark updates this instantly; other CLIs are read from their screen. Agents that finish or ask for approval out of sight get a sidebar mark, a Dock badge and a notification that jumps to the pane — `Cmd+J` cycles through them.
+  - Know when they need you: each agent is *working*, *needs you* or *done*. Claude Code's title mark updates this instantly; other CLIs are read from their screen. Agents that finish or ask for approval out of sight get a sidebar mark, a Dock badge and a notification that jumps to the pane — `Cmd+J` cycles through them.
   - Native **Git Worktree** aggregation in the Sidebar & Omnibar — 1-click switch, split beside, create sibling worktree branches, and safely remove merged worktrees.
   - Topbar `[● :port]` pills (left-click open in browser, right-click kill port process).
   - **`Cmd+E` Native Multi-line Prompt Composer** (AppKit `NSTextView`, clean CJK IME & `Cmd+Enter` bracketed paste) + clipboard screenshot auto-save paste.
@@ -41,14 +48,16 @@ xattr -cr /Applications/Arcty.app
 | Shortcut | Action |
 | :--- | :--- |
 | `Cmd+T` / `Cmd+W` / `Cmd+Shift+T` | New Tab / Close Pane or Tab / Reopen Closed Tab (with live `zmx` process) |
+| `Cmd+Shift+W` | Close Window (also closes Settings) |
 | `Cmd+D` / `Cmd+Shift+D` | Split Right / Split Down |
-| `Cmd+[` / `Cmd+]` | Cycle Split Pane Focus |
-| `Cmd+J` | Jump to the next agent waiting for input or done |
+| `Cmd+[` / `Cmd+]` | Select Previous / Next Pane |
+| `Cmd+J` | Go to the next agent that needs you or is done |
 | `Cmd+Shift+R` / `Cmd+Option+R` | Rename Tab / Rename Pane |
 | `Cmd+F` / `Cmd+G` / `Cmd+Shift+G` | Find in terminal / Next / Previous match |
 | `Cmd+Shift+[` / `Cmd+Shift+]` / `Cmd+1..9` | Switch Tabs |
+| `Ctrl+Cmd+Up` / `Ctrl+Cmd+Down` | Previous / Next Space |
 | `Cmd+L` | Omnibar: tabs (also by agent topic), commands (`>`), paths, blueprints, worktrees |
-| `Cmd+B` / `Cmd+\` | Toggle Left Sidebar / Toggle Right Review Inspector |
+| `Cmd+B` / `Cmd+\` | Show or Hide Sidebar / Inspector |
 | `Cmd+E` | Toggle Native Multi-line Prompt Composer |
 | `Cmd+,` / `Cmd+Shift+,` | Settings / Reload Ghostty Config |
 | `Cmd+Click` | Open URL in browser, directory in Finder, or file in Right Preview |

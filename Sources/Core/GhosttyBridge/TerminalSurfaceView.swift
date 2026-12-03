@@ -270,6 +270,40 @@ public final class TerminalSurfaceView: NSView {
         }
     }
 
+    /// Edit ▸ Select All (⌘A) in the terminal.
+    @objc public override func selectAll(_ sender: Any?) {
+        performBindingAction("select_all")
+    }
+
+    /// Right-click menu, shown when the program in the pane doesn't take the click itself
+    /// (mouse reporting). Splits and search go through Ghostty's own actions, like their shortcuts.
+    public override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        func add(_ title: String, _ action: Selector, enabled: Bool = true) {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.isEnabled = enabled
+            menu.addItem(item)
+        }
+        let hasSelection = surface.map { ghostty_surface_has_selection($0) } ?? false
+        add("Copy", #selector(copy(_:)), enabled: hasSelection)
+        add("Paste", #selector(paste(_:)), enabled: NSPasteboard.general.string(forType: .string) != nil || NSImage.canInit(with: .general))
+        add("Select All", #selector(selectAll(_:)), enabled: surface != nil)
+        menu.addItem(.separator())
+        add("Split Right", #selector(contextSplitRight), enabled: surface != nil)
+        add("Split Down", #selector(contextSplitDown), enabled: surface != nil)
+        menu.addItem(.separator())
+        add("Find…", #selector(contextFind), enabled: surface != nil)
+        add("Clear", #selector(contextClear), enabled: surface != nil)
+        return menu
+    }
+
+    @objc private func contextSplitRight() { performBindingAction("new_split:right") }
+    @objc private func contextSplitDown() { performBindingAction("new_split:down") }
+    @objc private func contextFind() { performBindingAction("start_search") }
+    @objc private func contextClear() { performBindingAction("clear_screen") }
+
     @objc public func paste(_ sender: Any?) {
         let pb = NSPasteboard.general
         if let str = pb.string(forType: .string), !str.isEmpty {

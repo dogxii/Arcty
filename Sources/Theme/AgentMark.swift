@@ -380,6 +380,20 @@ final class AgentAvatarView: NSView {
         layer?.addSublayer(tileLayer)
         layer?.addSublayer(badgeLayer)
         badgeLayer.addSublayer(checkLayer)
+        // Selector-based: unregistered automatically when the view goes away.
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(displayOptionsChanged), name: Motion.didChange, object: nil)
+    }
+
+    @objc private func displayOptionsChanged() {
+        updateStatus(animated: false)
+    }
+
+    // VoiceOver: "Claude, needs you".
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .image }
+    override func accessibilityLabel() -> String? {
+        let name = agent == .none ? "Terminal" : agent.displayName
+        return activity.statusWord.map { "\(name), \($0)" } ?? name
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -436,7 +450,7 @@ final class AgentAvatarView: NSView {
         checkLayer.path = cp
         checkLayer.lineWidth = max(1.2, d * 0.13)
         CATransaction.commit()
-        if ringLayer.animation(forKey: "chase") == nil, activity == .working { updateStatus(animated: false) }
+        if ringLayer.animation(forKey: "chase") == nil, activity == .working, !Motion.reduced { updateStatus(animated: false) }
     }
 
     private func perimeter() -> CGFloat {
@@ -453,6 +467,11 @@ final class AgentAvatarView: NSView {
             ringLayer.strokeColor = palette.greenRunning.cgColor
             ringLayer.lineWidth = 1.75
             let len = perimeter()
+            if Motion.reduced {
+                // Still: a dashed ring (waiting is solid), so the two differ without motion or colour.
+                ringLayer.lineDashPattern = [NSNumber(value: Double(len * 0.06)), NSNumber(value: Double(len * 0.04))]
+                break
+            }
             ringLayer.lineDashPattern = [NSNumber(value: Double(len * 0.3)), NSNumber(value: Double(len * 0.7))]
             let chase = CABasicAnimation(keyPath: "lineDashPhase")
             chase.fromValue = 0
@@ -462,7 +481,8 @@ final class AgentAvatarView: NSView {
             ringLayer.add(chase, forKey: "chase")
         case .waiting:
             ringLayer.strokeColor = palette.amberWaiting.cgColor
-            ringLayer.lineWidth = 1.75
+            ringLayer.lineWidth = Motion.reduced ? 2.25 : 1.75
+            if Motion.reduced { break }
             let pulse = CABasicAnimation(keyPath: "opacity")
             pulse.fromValue = 1
             pulse.toValue = 0.25
@@ -480,7 +500,7 @@ final class AgentAvatarView: NSView {
 
         let showBadge = activity == .finished
         badgeLayer.fillColor = palette.accent.cgColor
-        if showBadge, animated, badgeLayer.isHidden || badgeLayer.opacity == 0 {
+        if showBadge, animated, !Motion.reduced, badgeLayer.isHidden || badgeLayer.opacity == 0 {
             badgeLayer.isHidden = false
             badgeLayer.opacity = 1
             let pop = CASpringAnimation(keyPath: "transform.scale")

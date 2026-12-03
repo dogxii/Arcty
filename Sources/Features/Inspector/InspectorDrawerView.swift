@@ -94,6 +94,7 @@ public struct InspectorDrawerView: View {
                 }
                 .buttonStyle(GhostButtonStyle(palette: p))
                 .help("Refresh")
+                .accessibilityLabel("Refresh")
 
                 Button(action: onClose) {
                     Image(systemName: "xmark")
@@ -102,6 +103,7 @@ public struct InspectorDrawerView: View {
                 }
                 .buttonStyle(GhostButtonStyle(palette: p))
                 .help("Close Inspector")
+                .accessibilityLabel("Close Inspector")
             }
             .padding(.horizontal, 10)
             .frame(height: 44)
@@ -195,7 +197,7 @@ public struct InspectorDrawerView: View {
                 .frame(height: 32)
 
                 if snap.files.isEmpty {
-                    emptyState("Working tree clean", detail: "Edits your agents make will show up here live.", icon: "checkmark.circle", palette: p)
+                    emptyState("No changes", detail: "Edits your agents make appear here as they happen.", icon: "checkmark.circle", palette: p)
                 } else {
                     if filesListExpanded {
                         // opencode-rune style compact vertical changed-files list
@@ -277,7 +279,7 @@ public struct InspectorDrawerView: View {
                     // Virtualized Full-Width Hunk Diff Lines — click any line to inject `@file#L<n>` into active CLI!
                     ZStack(alignment: .bottom) {
                         if diffLines.isEmpty, selectedDiffFile != nil, diffLoaded {
-                            emptyState("Binary file or no textual changes", icon: "doc", palette: p)
+                            emptyState("No text changes to show", icon: "doc", palette: p)
                         } else {
                         GeometryReader { geo in
                             ScrollView([.vertical, .horizontal], showsIndicators: false) {
@@ -482,7 +484,7 @@ public struct InspectorDrawerView: View {
     @ViewBuilder
     private func artifactsContent(palette p: ThemeEngine.Palette) -> some View {
         if discoveredArtifacts.isEmpty {
-            emptyState("No artifacts yet", detail: "Markdown and images your agents write here will show up.", icon: "sparkles.rectangle.stack", palette: p)
+            emptyState("No artifacts yet", detail: "Markdown files and images your agents write in this project appear here.", icon: "sparkles.rectangle.stack", palette: p)
         } else {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {

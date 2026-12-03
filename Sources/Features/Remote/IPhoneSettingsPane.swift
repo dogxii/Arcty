@@ -17,7 +17,9 @@ struct IPhoneSettingsPane: View {
                         HStack(spacing: 6) {
                             Circle().fill(statusColor).frame(width: 7, height: 7)
                             Text(statusText).foregroundStyle(.secondary)
+                                .multilineTextAlignment(.trailing)
                         }
+                        .help(statusDetail ?? "")
                     }
                 }
             } footer: {
@@ -38,9 +40,9 @@ struct IPhoneSettingsPane: View {
                     }
                 }
 
-                Section("Paired") {
+                Section("Paired iPhones") {
                     if server.devices.isEmpty {
-                        Text("No iPhone yet.").foregroundStyle(.secondary)
+                        Text("No paired iPhones. Click Show Pairing Code to add one.").foregroundStyle(.secondary)
                     }
                     ForEach(server.devices) { device in
                         DeviceRow(device: device, connected: server.connectedDeviceIDs.contains(device.id)) {
@@ -57,10 +59,21 @@ struct IPhoneSettingsPane: View {
         switch server.status {
         case .off: return "Off"
         case .starting: return "Starting…"
-        case .listening(let port):
+        case .listening:
             let n = server.connectedDeviceIDs.count
-            return n == 0 ? "Ready on port \(port)" : "\(n) iPhone\(n == 1 ? "" : "s") connected"
+            if n == 0 { return server.devices.isEmpty ? "Ready to pair" : "Waiting for your iPhone" }
+            return n == 1 ? "1 iPhone connected" : "\(n) iPhones connected"
+        case .failed:
+            return "Can't accept connections. Another app may be using the network port. Turn this off and on again."
+        }
+    }
+
+    /// Technical detail, as a tooltip only.
+    private var statusDetail: String? {
+        switch server.status {
+        case .listening(let port): return "Listening on port \(port)"
         case .failed(let message): return message
+        default: return nil
         }
     }
 
@@ -150,10 +163,10 @@ private struct DeviceRow: View {
                 Text(detail).font(.system(size: 11)).foregroundStyle(.secondary)
             }
             Spacer()
-            Button("Remove…") { confirm = true }
+            Button("Remove iPhone…") { confirm = true }
         }
-        .confirmationDialog("Remove \(device.name)?", isPresented: $confirm) {
-            Button("Remove", role: .destructive, action: remove)
+        .confirmationDialog("Remove “\(device.name)”?", isPresented: $confirm) {
+            Button("Remove iPhone", role: .destructive, action: remove)
         } message: {
             Text("It disconnects now and has to be paired again to reconnect.")
         }

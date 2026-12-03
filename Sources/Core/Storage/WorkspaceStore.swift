@@ -365,7 +365,7 @@ public final class WorkspaceStore: ObservableObject {
     }
 
     private static func makeInitialState() -> PersistedAppState {
-        let defaultSpace = Space(name: "Workspace", icon: "square.grid.2x2", accentHex: "#7AA2F7")
+        let defaultSpace = Space(name: "Main", icon: "square.grid.2x2", accentHex: "#7AA2F7")
         let initialPane = PaneMetadata(title: "zsh")
         let initialTab = WorkspaceTab(spaceID: defaultSpace.id, title: "Terminal", rootPaneID: initialPane.id)
         return PersistedAppState(
@@ -713,6 +713,13 @@ public final class WorkspaceStore: ObservableObject {
             selectSpace(first.id)
         }
         save()
+    }
+
+    /// Previous / next space in sidebar order (wraps around).
+    public func selectAdjacentSpace(delta: Int) {
+        guard state.spaces.count > 1,
+              let idx = state.spaces.firstIndex(where: { $0.id == state.activeSpaceID }) else { return }
+        selectSpace(state.spaces[(idx + delta + state.spaces.count) % state.spaces.count].id)
     }
 
     public func selectTab(atZeroBasedIndex index: Int) {

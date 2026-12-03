@@ -56,7 +56,7 @@ public final class ThemeEngine: ObservableObject {
             fg: NSColor(hex: "#F0F0F2") ?? .white
         )
 
-        public static func derive(bg: NSColor, fg: NSColor) -> Palette {
+        public static func derive(bg: NSColor, fg: NSColor, highContrast: Bool = false) -> Palette {
             let srgbBg = bg.usingColorSpace(.sRGB) ?? bg
             let srgbFg = fg.usingColorSpace(.sRGB) ?? fg
             let luminance = 0.2126 * srgbBg.redComponent + 0.7152 * srgbBg.greenComponent + 0.0722 * srgbBg.blueComponent
@@ -84,8 +84,9 @@ public final class ThemeEngine: ObservableObject {
                 hairlineBorder: isDark ? NSColor.white.withAlphaComponent(0.07) : NSColor.black.withAlphaComponent(0.07),
                 focusBorder: accent,
                 textPrimary: hex("#F0F0F2", "#111113"),
-                textSecondary: hex("#A0A0A8", "#6E6E73"),
-                textMuted: hex("#6B6B73", "#A1A1A6"),
+                // Increase Contrast: muted text takes the secondary step, secondary gets stronger.
+                textSecondary: highContrast ? hex("#C4C4CA", "#4A4A4F") : hex("#A0A0A8", "#6E6E73"),
+                textMuted: highContrast ? hex("#A0A0A8", "#6E6E73") : hex("#8A8A93", "#86868B"),
                 accent: accent,
                 accentSoft: accent.withAlphaComponent(0.14),
                 onAccent: .white,
@@ -101,10 +102,24 @@ public final class ThemeEngine: ObservableObject {
         }
     }
 
+    private var lastColors: (bg: NSColor, fg: NSColor)?
+
     private init() {
         self.palette = .defaultDark
         self.fontFamily = "SF Mono"
         self.fontSize = 13
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: Motion.didChange, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { ThemeEngine.shared.rederive() }
+        }
+        rederive()
+    }
+
+    private func rederive() {
+        let colors = lastColors ?? (NSColor(hex: "#141417") ?? .black, NSColor(hex: "#F0F0F2") ?? .white)
+        let next = Palette.derive(bg: colors.bg, fg: colors.fg, highContrast: Motion.increasedContrast)
+        if next != palette { palette = next }
     }
 
     /// Reads the exact resolved RGB background, foreground, and accent from `ghostty_config_t`
@@ -112,7 +127,8 @@ public final class ThemeEngine: ObservableObject {
     public func syncWithGhosttyConfig(_ config: ghostty_config_t) {
         let bg = readColor(config, key: "background") ?? (NSColor(hex: "#141417") ?? .black)
         let fg = readColor(config, key: "foreground") ?? (NSColor(hex: "#F0F0F2") ?? .white)
-        self.palette = Palette.derive(bg: bg, fg: fg)
+        lastColors = (bg, fg)
+        rederive()
     }
 
     private func readColor(_ config: ghostty_config_t, key: String) -> NSColor? {

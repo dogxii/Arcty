@@ -8,6 +8,15 @@ public enum OmnibarCommand: String, CaseIterable, Identifiable, Sendable {
 
     public var id: String { rawValue }
 
+    /// Title as shown for the current state ("Hide Sidebar" rather than "Show or Hide Sidebar").
+    func label(sidebarVisible: Bool, inspectorVisible: Bool) -> String {
+        switch self {
+        case .toggleSidebar: return sidebarVisible ? "Hide Sidebar" : "Show Sidebar"
+        case .toggleInspector: return inspectorVisible ? "Hide Inspector" : "Show Inspector"
+        default: return title
+        }
+    }
+
     var title: String {
         switch self {
         case .newTab: return "New Tab"
@@ -15,20 +24,20 @@ public enum OmnibarCommand: String, CaseIterable, Identifiable, Sendable {
         case .newWorktree: return "New Git Worktree…"
         case .splitRight: return "Split Right"
         case .splitDown: return "Split Down"
-        case .closePane: return "Close Pane / Tab"
+        case .closePane: return "Close Tab or Pane"
         case .reopenClosedTab: return "Reopen Closed Tab"
         case .renameTab: return "Rename Tab…"
         case .renamePane: return "Rename Pane…"
-        case .jumpToAttention: return "Jump to Agent Needing Attention"
-        case .saveBlueprint: return "Save Layout as Blueprint…"
-        case .toggleSidebar: return "Toggle Sidebar"
-        case .toggleInspector: return "Toggle Review Inspector"
-        case .toggleComposer: return "Prompt Composer"
+        case .jumpToAttention: return "Go to Agent That Needs You"
+        case .saveBlueprint: return "Save Tab as Blueprint…"
+        case .toggleSidebar: return "Show or Hide Sidebar"
+        case .toggleInspector: return "Show or Hide Inspector"
+        case .toggleComposer: return "Prompt Composer…"
         case .settings: return "Settings…"
         case .biggerText: return "Bigger Text"
         case .smallerText: return "Smaller Text"
-        case .resetText: return "Actual Text Size"
-        case .openConfig: return "Open Ghostty Config"
+        case .resetText: return "Actual Size"
+        case .openConfig: return "Open Ghostty Config…"
         case .reloadConfig: return "Reload Ghostty Config"
         }
     }
@@ -96,12 +105,12 @@ public enum OmnibarCommand: String, CaseIterable, Identifiable, Sendable {
         case .renamePane: return "split title name label agent"
         case .jumpToAttention: return "waiting done finished claude codex agent next notification"
         case .saveBlueprint: return "layout template"
-        case .toggleInspector: return "diff review git preview changes"
+        case .toggleInspector: return "diff review git preview changes toggle show hide"
         case .toggleComposer: return "prompt multiline input"
         case .biggerText, .smallerText, .resetText: return "font zoom"
         case .settings: return "preferences options configure notifications agents padding tint"
         case .openConfig, .reloadConfig: return "settings preferences theme font ghostty"
-        case .toggleSidebar: return "tabs"
+        case .toggleSidebar: return "tabs toggle show hide"
         }
     }
 }
@@ -113,6 +122,8 @@ public struct OmnibarView: View {
     @ObservedObject var theme: ThemeEngine
     @State private var query: String = ""
     @State private var worktrees: [GitWorktreeInfo] = []
+    /// Directory completions for a typed path, read off the main thread as the query changes.
+    @State private var pathCompletions: [String] = []
     @State private var selectedIndex: Int = 0
     @State private var appeared = false
     @State private var hoverEnabled = false
@@ -143,9 +154,11 @@ public struct OmnibarView: View {
         case blueprint(SplitBlueprint)
         case worktree(GitWorktreeInfo)
         case launchAgent(AgentCLI)
+        case space(Space)
 
         var id: String {
             switch self {
+            case .space(let s): return "space:\(s.id)"
             case .launchAgent(let a): return "agent:\(a.rawValue)"
             case .openDirectory(let p): return "dir:\(p)"
             case .tab(let t, _, _, _, _): return "tab:\(t.id)"
@@ -168,9 +181,17 @@ public struct OmnibarView: View {
 
         var scored: [(Entry, Int)] = []
 
-        if looksLikePath(trimmed) {
-            for dir in directoryCompletions(for: trimmed) {
+        if Self.looksLikePath(trimmed) {
+            for dir in pathCompletions {
                 scored.append((.openDirectory(path: dir), 10_000))
+            }
+        }
+
+        if !trimmed.isEmpty, store.state.spaces.count > 1 {
+            for space in store.state.spaces where space.id != store.state.activeSpaceID {
+                if let score = FuzzyMatch.score(query: trimmed, in: space.name, extra: "space switch go") {
+                    scored.append((.space(space), score + 250))
+                }
             }
         }
 
@@ -261,13 +282,12 @@ public struct OmnibarView: View {
             .map(\.0)
     }
 
-    private func looksLikePath(_ text: String) -> Bool {
+    private static func looksLikePath(_ text: String) -> Bool {
         text.hasPrefix("/") || text.hasPrefix("~") || text.hasPrefix("./") || text.hasPrefix("../")
     }
 
     /// The typed directory itself plus up to 6 subdirectories completing its last component.
-    private func directoryCompletions(for text: String) -> [String] {
-        let base = store.focusedTerminalPane()?.cwd ?? FileManager.default.homeDirectoryForCurrentUser.path
+    nonisolated private static func directoryCompletions(for text: String, base: String) -> [String] {
         var expanded = (text as NSString).expandingTildeInPath
         if !expanded.hasPrefix("/") {
             expanded = (base as NSString).appendingPathComponent(expanded)
@@ -381,7 +401,7 @@ public struct OmnibarView: View {
                         }
 
                         if currentEntries.isEmpty {
-                            Text(query.isEmpty ? "No open tabs" : "No matches for “\(query)”")
+                            Text(query.isEmpty ? "No open tabs" : "No matches for “\(query)”. Type > to search commands.")
                                 .font(DS.ui(13))
                                 .foregroundColor(p.textMuted.swiftUIColor)
                                 .padding(14)
@@ -403,7 +423,7 @@ public struct OmnibarView: View {
             HStack(spacing: 14) {
                 hint("↑↓", "navigate", p)
                 hint("↵", "open", p)
-                if looksLikePath(query) { hint("⇥", "complete", p) }
+                if Self.looksLikePath(query) { hint("⇥", "complete", p) }
                 hint(">", "commands", p)
                 Spacer()
             }
@@ -423,14 +443,16 @@ public struct OmnibarView: View {
         .scaleEffect(appeared ? 1 : 0.96)
         .opacity(appeared ? 1 : 0)
         .offset(y: appeared ? 0 : -4)
-        .onChange(of: query) { _, _ in
+        .onChange(of: query) { _, newValue in
             selectedIndex = 0
             hoverEnabled = false
+            refreshPathCompletions(newValue)
         }
         .onAppear {
             withAnimation(DS.ease) { appeared = true }
             isFocused = true
             selectedIndex = 0
+            refreshPathCompletions(query)
             let cwd = store.focusedTerminalPane()?.cwd ?? FileManager.default.homeDirectoryForCurrentUser.path
             DispatchQueue.global(qos: .userInitiated).async {
                 let list = GitWorktreeService.listWorktrees(for: cwd)
@@ -439,6 +461,23 @@ public struct OmnibarView: View {
                     self.worktrees = list.count > 1 ? list : []
                 }
             }
+        }
+    }
+
+    private func refreshPathCompletions(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard Self.looksLikePath(trimmed) else {
+            if !pathCompletions.isEmpty { pathCompletions = [] }
+            return
+        }
+        let base = store.focusedTerminalPane()?.cwd ?? FileManager.default.homeDirectoryForCurrentUser.path
+        Task {
+            let found = await Task.detached(priority: .userInitiated) {
+                Self.directoryCompletions(for: trimmed, base: base)
+            }.value
+            // Drop results for a query the user has since changed.
+            guard query.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed else { return }
+            pathCompletions = found
         }
     }
 
@@ -465,7 +504,7 @@ public struct OmnibarView: View {
 
     /// Tab completes the selected directory into the field (shell-style).
     private func completePath(_ currentEntries: [Entry], selection: Int) -> KeyPress.Result {
-        guard looksLikePath(query), currentEntries.indices.contains(selection),
+        guard Self.looksLikePath(query), currentEntries.indices.contains(selection),
               case .openDirectory(let dir) = currentEntries[selection] else { return .ignored }
         let display = Self.tildify(dir)
         query = display.hasSuffix("/") ? display : display + "/"
@@ -521,7 +560,7 @@ public struct OmnibarView: View {
 
             case .command(let cmd):
                 icon(cmd.symbol, p.textSecondary, p)
-                Text(cmd.title)
+                Text(cmd.label(sidebarVisible: store.state.sidebarVisible, inspectorVisible: store.state.inspectorVisible))
                     .font(DS.ui(13.5, .medium))
                     .foregroundColor(p.textPrimary.swiftUIColor)
                 Spacer(minLength: 8)
@@ -535,7 +574,7 @@ public struct OmnibarView: View {
                     .font(DS.ui(13.5, .medium))
                     .foregroundColor(p.textPrimary.swiftUIColor)
                     .lineLimit(1)
-                detailText("Blueprint · \(bp.root.paneCount) panes", p)
+                detailText("Blueprint · \(bp.root.paneCount == 1 ? "1 pane" : "\(bp.root.paneCount) panes")", p)
                 Spacer(minLength: 8)
 
             case .launchAgent(let agent):
@@ -545,6 +584,19 @@ public struct OmnibarView: View {
                     .foregroundColor(p.textPrimary.swiftUIColor)
                 detailText("Starts \(agent.executable ?? agent.rawValue) in \(WorkspaceStore.folderLabel(for: store.focusedTerminalPane()?.cwd ?? NSHomeDirectory()))", p)
                 Spacer(minLength: 8)
+
+            case .space(let space):
+                Circle()
+                    .fill((NSColor(hex: space.accentHex) ?? p.accent).swiftUIColor)
+                    .frame(width: 8, height: 8)
+                    .frame(width: 20)
+                Text(space.name)
+                    .font(DS.ui(13.5, .medium))
+                    .foregroundColor(p.textPrimary.swiftUIColor)
+                    .lineLimit(1)
+                detailText("Space", p)
+                Spacer(minLength: 8)
+                trailing("Switch to space", p, show: isSelected)
 
             case .worktree(let wt):
                 icon("arrow.triangle.branch", p.textSecondary, p)
@@ -613,6 +665,8 @@ public struct OmnibarView: View {
             _ = store.openOrFocusWorktree(path: wt.path, branch: wt.branch)
         case .launchAgent(let agent):
             store.createAgentTab(agent)
+        case .space(let space):
+            store.selectSpace(space.id)
         }
     }
 }

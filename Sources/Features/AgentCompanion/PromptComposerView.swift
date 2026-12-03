@@ -36,7 +36,7 @@ public struct PromptComposerView: View {
         let p = theme.palette
         VStack(spacing: 0) {
             HStack(spacing: 6) {
-                Text("Composer")
+                Text("Prompt Composer")
                     .font(DS.ui(12.5, .semibold))
                     .foregroundColor(p.textPrimary.swiftUIColor)
                 Image(systemName: "arrow.right")
@@ -54,6 +54,7 @@ public struct PromptComposerView: View {
                 }
                 .buttonStyle(GhostButtonStyle(palette: p))
                 .help("Close (Esc) — the draft is kept")
+                .accessibilityLabel("Close Prompt Composer")
             }
             .padding(.horizontal, 12)
             .padding(.top, 8)

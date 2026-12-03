@@ -124,6 +124,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         true
     }
 
+    /// Dock click with no window on screen (the main window was closed while Settings stayed open).
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if mainWindowController?.window?.isVisible != true {
+            mainWindowController?.bringToFront()
+        }
+        return true
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         WorkspaceStore.shared.saveNow()
     }
@@ -157,8 +165,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 }
 
-/// Standard macOS menu bar. Session commands target the window controller directly so their
-/// shortcuts work no matter which view has focus; Edit/Window items go through the responder chain
+/// Standard macOS menu bar. Tab and pane commands target the window controller directly so their
+/// shortcuts work no matter which view has focus (its `validateMenuItem` turns them off while
+/// another window, like Settings, is in front); Edit/Window items go through the responder chain
 /// so text fields (Omnibar, rename sheets, Composer) get Undo/Cut/Copy/Paste as expected.
 @MainActor
 enum MainMenuBuilder {
@@ -208,36 +217,45 @@ enum MainMenuBuilder {
             item("Quit Arcty", #selector(NSApplication.terminate(_:)), "q", target: NSApp)
         ])
 
-        // Sessions (File)
-        var sessionItems: [NSMenuItem] = [
+        // File
+        var fileItems: [NSMenuItem] = [
             item("New Tab", #selector(MWC.newTab(_:)), "t", target: c),
             item("New Space from Folder…", #selector(MWC.newSpace(_:)), "n", [.command, .shift], target: c),
             item("New Git Worktree…", #selector(MWC.newWorktree(_:)), "n", [.command, .option], target: c),
             .separator(),
             item("Rename Tab…", #selector(MWC.renameActiveTab(_:)), "r", [.command, .shift], target: c),
             item("Rename Pane…", #selector(MWC.renameFocusedPane(_:)), "r", [.command, .option], target: c),
-            item("Close", #selector(MWC.closeActiveTab(_:)), "w", target: c),
+            .separator(),
+            // Retitled by validateMenuItem: Close Pane / Close Tab / Close Window.
+            item("Close Tab", #selector(MWC.closeActiveTab(_:)), "w", target: c),
+            item("Close Window", #selector(NSWindow.performClose(_:)), "w", [.command, .shift]),
             item("Reopen Closed Tab", #selector(MWC.reopenClosedTab(_:)), "t", [.command, .shift], target: c),
             .separator(),
             item("Split Right", #selector(MWC.splitHorizontal(_:)), "d", target: c),
             item("Split Down", #selector(MWC.splitVertical(_:)), "d", [.command, .shift], target: c),
-            item("Previous Split", #selector(MWC.focusPrevSplit(_:)), "[", target: c),
-            item("Next Split", #selector(MWC.focusNextSplit(_:)), "]", target: c),
+            item("Select Previous Pane", #selector(MWC.focusPrevSplit(_:)), "[", target: c),
+            item("Select Next Pane", #selector(MWC.focusNextSplit(_:)), "]", target: c),
             .separator(),
-            item("Jump to Agent Needing Attention", #selector(MWC.jumpToAttention(_:)), "j", target: c),
+            item("Go to Agent That Needs You", #selector(MWC.jumpToAttention(_:)), "j", target: c),
             .separator(),
-            item("Previous Tab", #selector(MWC.selectPrevTab(_:)), "[", [.command, .shift], target: c),
-            item("Next Tab", #selector(MWC.selectNextTab(_:)), "]", [.command, .shift], target: c)
+            item("Select Previous Tab", #selector(MWC.selectPrevTab(_:)), "[", [.command, .shift], target: c),
+            item("Select Next Tab", #selector(MWC.selectNextTab(_:)), "]", [.command, .shift], target: c),
+            item("Select Previous Space", #selector(MWC.selectPrevSpace(_:)), String(utf16CodeUnits: [unichar(NSUpArrowFunctionKey)], count: 1), [.command, .control], target: c),
+            item("Select Next Space", #selector(MWC.selectNextSpace(_:)), String(utf16CodeUnits: [unichar(NSDownArrowFunctionKey)], count: 1), [.command, .control], target: c)
         ]
+        // ⌘1…⌘9: shortcuts only, kept out of sight so the menu stays short.
         for n in 1...9 {
-            sessionItems.append(item("Tab \(n)", #selector(MWC.selectTabByNumber(_:)), "\(n)", target: c, tag: n))
+            let tabItem = item("Tab \(n)", #selector(MWC.selectTabByNumber(_:)), "\(n)", target: c, tag: n)
+            tabItem.isHidden = true
+            tabItem.allowsKeyEquivalentWhenHidden = true
+            fileItems.append(tabItem)
         }
-        sessionItems += [
+        fileItems += [
             .separator(),
             item("Omnibar…", #selector(MWC.toggleOmnibar(_:)), "l", target: c),
             item("Prompt Composer…", #selector(MWC.toggleComposer(_:)), "e", target: c)
         ]
-        _ = submenu("Sessions", sessionItems)
+        _ = submenu("File", fileItems)
 
         // Edit — nil target: routed through the responder chain
         _ = submenu("Edit", [
@@ -254,10 +272,10 @@ enum MainMenuBuilder {
             item("Find Previous", #selector(MWC.findPrevious(_:)), "g", [.command, .shift], target: c)
         ])
 
-        // View
+        // View — toggles are retitled Show/Hide by validateMenuItem.
         _ = submenu("View", [
-            item("Toggle Sidebar", #selector(MWC.toggleSidebar(_:)), "b", target: c),
-            item("Toggle Review Inspector", #selector(MWC.toggleInspector(_:)), "\\", target: c),
+            item("Hide Sidebar", #selector(MWC.toggleSidebar(_:)), "b", target: c),
+            item("Show Inspector", #selector(MWC.toggleInspector(_:)), "\\", target: c),
             .separator(),
             item("Bigger Text", #selector(MWC.increaseFontSize(_:)), "=", target: c),
             item("Smaller Text", #selector(MWC.decreaseFontSize(_:)), "-", target: c),

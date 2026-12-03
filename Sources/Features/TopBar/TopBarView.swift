@@ -35,15 +35,17 @@ public struct TopBarView: View {
             }
     }
 
-    private var attentionLabel: String {
-        let panes = attentionPanes
+    private static func attentionLabel(_ panes: [PaneMetadata]) -> String {
         guard let first = panes.first else { return "" }
         if panes.count == 1 {
             let name = first.customName ?? first.agentCLI.displayName
             return first.activity == .waiting ? "\(name) needs you" : "\(name) is done"
         }
-        return panes.contains(where: { $0.activity == .waiting }) ? "\(panes.count) agents need you" : "\(panes.count) agents done"
+        return panes.contains(where: { $0.activity == .waiting }) ? "\(panes.count) agents need you" : "\(panes.count) agents are done"
     }
+
+    /// In full screen the traffic lights are hidden, so their gap goes too.
+    @State private var isFullScreen = false
 
     public init(
         store: WorkspaceStore = .shared,
@@ -116,13 +118,16 @@ public struct TopBarView: View {
 
             HStack(spacing: 2) {
                 // Room for the traffic lights (centered at y=19 in the 38 px unified titlebar).
-                Spacer().frame(width: 76)
+                Spacer().frame(width: isFullScreen ? 8 : 76)
 
                 TopBarIconButton(
                     systemName: "sidebar.left",
                     isActive: false,
                     palette: p,
-                    helpText: "Toggle Sidebar (⌘B)",
+                    helpText: store.state.sidebarVisible ? "Hide Sidebar (⌘B)" : "Show Sidebar (⌘B)",
+                    accessibilityName: "Sidebar",
+                    isToggle: true,
+                    isOn: store.state.sidebarVisible,
                     action: onToggleSidebar
                 )
                 TopBarIconButton(
@@ -130,6 +135,7 @@ public struct TopBarView: View {
                     isActive: false,
                     palette: p,
                     helpText: "Search tabs, agents and commands (⌘L)",
+                    accessibilityName: "Omnibar",
                     action: onOpenOmnibar
                 )
 
@@ -152,7 +158,7 @@ public struct TopBarView: View {
                                         .zIndex(Double(10 - idx))
                                 }
                             }
-                            Text(verbatim: attentionLabel)
+                            Text(verbatim: Self.attentionLabel(attention))
                                 .font(DS.ui(12, .medium))
                                 .foregroundColor(tint.swiftUIColor)
                         }
@@ -165,7 +171,9 @@ public struct TopBarView: View {
                         )
                     }
                     .buttonStyle(PressableStyle())
-                    .help("Jump to it (⌘J)")
+                    .help("Go to the agent that needs you (⌘J)")
+                    .accessibilityLabel(Self.attentionLabel(attention))
+                    .accessibilityHint("Goes to the agent")
                     .transition(.scale(scale: 0.85).combined(with: .opacity))
                     .padding(.trailing, 6)
                 }
@@ -175,6 +183,7 @@ public struct TopBarView: View {
                     isActive: false,
                     palette: p,
                     helpText: "Split Right (⌘D)",
+                    accessibilityName: "Split Right",
                     action: onSplitHorizontal
                 )
                 TopBarIconButton(
@@ -182,6 +191,7 @@ public struct TopBarView: View {
                     isActive: false,
                     palette: p,
                     helpText: "Split Down (⇧⌘D)",
+                    accessibilityName: "Split Down",
                     action: onSplitVertical
                 )
                 TopBarIconButton(
@@ -189,13 +199,19 @@ public struct TopBarView: View {
                     isActive: uiState.isComposerVisible,
                     palette: p,
                     helpText: "Prompt Composer (⌘E)",
+                    accessibilityName: "Prompt Composer",
+                    isToggle: true,
+                    isOn: uiState.isComposerVisible,
                     action: onToggleComposer
                 )
                 TopBarIconButton(
                     systemName: "sidebar.right",
                     isActive: store.state.inspectorVisible,
                     palette: p,
-                    helpText: "Review Inspector (⌘\\)",
+                    helpText: store.state.inspectorVisible ? "Hide Inspector (⌘\\)" : "Show Inspector (⌘\\)",
+                    accessibilityName: "Inspector",
+                    isToggle: true,
+                    isOn: store.state.inspectorVisible,
                     action: onToggleInspector
                 )
                 Spacer().frame(width: 8)
@@ -205,6 +221,12 @@ public struct TopBarView: View {
         .frame(maxWidth: .infinity)
         .frame(height: 38)
         .ignoresSafeArea()
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willEnterFullScreenNotification)) { _ in
+            isFullScreen = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willExitFullScreenNotification)) { _ in
+            isFullScreen = false
+        }
     }
 }
 
@@ -213,6 +235,10 @@ private struct TopBarIconButton: View {
     let isActive: Bool
     let palette: ThemeEngine.Palette
     let helpText: String
+    /// What VoiceOver calls it (not the SF Symbol name).
+    let accessibilityName: String
+    var isToggle = false
+    var isOn = false
     let action: () -> Void
 
     var body: some View {
@@ -223,6 +249,8 @@ private struct TopBarIconButton: View {
         }
         .buttonStyle(GhostButtonStyle(palette: palette, isActive: isActive))
         .help(helpText)
+        .accessibilityLabel(accessibilityName)
+        .accessibilityValue(isToggle ? (isOn ? "On" : "Off") : "")
     }
 }
 
@@ -230,6 +258,24 @@ private struct TopBarIconButton: View {
 private struct PortPill: View {
     let port: Int
     let palette: ThemeEngine.Palette
+
+    private func confirmStop() {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Stop the Server on Port \(port)?"
+        alert.informativeText = "The process listening on :\(port) will be ended."
+        alert.addButton(withTitle: "Stop Server").hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+        let port = port
+        let done: (NSApplication.ModalResponse) -> Void = { response in
+            if response == .alertFirstButtonReturn { PortSniffer.stopListener(onPort: port) }
+        }
+        if let window = NSApp.keyWindow {
+            alert.beginSheetModal(for: window, completionHandler: done)
+        } else {
+            done(alert.runModal())
+        }
+    }
 
     private var url: URL? { URL.localhost(port: port) }
 
@@ -258,8 +304,8 @@ private struct PortPill: View {
                 NSPasteboard.general.setString("http://localhost:\(port)", forType: .string)
             }
             Divider()
-            Button("Stop Server on :\(port)", role: .destructive) {
-                PortSniffer.stopListener(onPort: port)
+            Button("Stop Server on :\(port)…", role: .destructive) {
+                confirmStop()
             }
         }
     }

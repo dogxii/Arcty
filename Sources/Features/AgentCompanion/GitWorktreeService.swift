@@ -142,6 +142,17 @@ public enum GitWorktreeService {
         }
     }
 
+    /// A plain-language cause for common `git worktree` failures (nil: show git's own words).
+    public static func friendlyReason(for error: Error) -> String? {
+        let raw = (error as NSError).localizedDescription.lowercased()
+        if raw.contains("contains modified or untracked files") { return "It has uncommitted changes. Commit or stash them first." }
+        if raw.contains("is not a valid branch name") || raw.contains("invalid reference") { return "That isn't a valid branch name." }
+        if raw.contains("already checked out") || raw.contains("is already used by worktree") { return "That branch is already open in another worktree." }
+        if raw.contains("already exists") { return "A folder with that name already exists next to the repository." }
+        if raw.contains("is not a working tree") { return "It isn't a worktree of this repository anymore." }
+        return nil
+    }
+
     private static func runGit(_ args: [String], cwd: String) -> String? {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/usr/bin/git")

@@ -231,12 +231,12 @@ public final class AgentProcessMonitor {
         case .running:
             workingSince[paneID] = Date()
         case .waitingForInput:
-            if !seen { notify = ("\(name) needs your input", context) }
+            if !seen { notify = ("\(name) needs you", context) }
         case .idle:
             let ranFor = workingSince[paneID].map { Date().timeIntervalSince($0) } ?? 0
             // Ignore blips (e.g. a slash command); only real turns count as "finished".
             if old == .running, ranFor >= Double(settings.finishedMinimumSeconds), !seen, pane.agentCLI != .none {
-                notify = ("\(name) finished", context)
+                notify = ("\(name) is done", context)
             }
         }
         if new != .running { workingSince[paneID] = nil }

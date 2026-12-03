@@ -30,14 +30,25 @@ enum DS {
 
     // MARK: Motion
 
-    static let ease = Animation.timingCurve(0.22, 1, 0.36, 1, duration: 0.24)
-    static let quickEase = Animation.timingCurve(0.22, 1, 0.36, 1, duration: 0.15)
-    static let spring = Animation.spring(response: 0.32, dampingFraction: 0.82)
+    // With Reduce Motion on, things that move just cross-fade quickly instead.
+    static var ease: Animation { Motion.reduced ? .easeOut(duration: 0.12) : .timingCurve(0.22, 1, 0.36, 1, duration: 0.24) }
+    static var quickEase: Animation { Motion.reduced ? .easeOut(duration: 0.1) : .timingCurve(0.22, 1, 0.36, 1, duration: 0.15) }
+    static var spring: Animation { Motion.reduced ? .easeOut(duration: 0.12) : .spring(response: 0.32, dampingFraction: 0.82) }
 
     /// Core Animation counterpart of `ease` for AppKit views.
     static func caEase() -> CAMediaTimingFunction {
         CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)
     }
+}
+
+/// System accessibility display options (System Settings › Accessibility › Display).
+enum Motion {
+    /// Reduce Motion: no endless ring animations, springs or slides.
+    static var reduced: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    /// Increase Contrast: stronger muted text.
+    static var increasedContrast: Bool { NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast }
+    /// Posted (on the main queue) whenever either option changes.
+    static let didChange = NSWorkspace.accessibilityDisplayOptionsDidChangeNotification
 }
 
 /// Plain button that squishes a little while pressed.

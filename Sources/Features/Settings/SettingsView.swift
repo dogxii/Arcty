@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 /// Settings window (⌘,). One window, reused; follows Arcty's light/dark theme.
@@ -18,19 +19,29 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         window.titlebarAppearsTransparent = true
         window.toolbarStyle = .unified
         window.isReleasedWhenClosed = false
-        window.setFrameAutosaveName("ArctySettings")
         window.title = "Settings"
+        // Centered the first time; afterwards the autosaved position wins.
+        window.center()
+        window.setFrameAutosaveName("ArctySettings")
         super.init(window: window)
         window.contentViewController = NSHostingController(rootView: SettingsView(nav: model))
         window.delegate = self
-        window.center()
+        // Follow light/dark changes while the window is open.
+        themeSubscription = ThemeEngine.shared.$palette
+            .map(\.isDark)
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak window] isDark in
+                window?.appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
+            }
     }
+
+    private var themeSubscription: AnyCancellable?
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func show(_ section: SettingsSection? = nil) {
         if let section { model.section = section }
-        window?.appearance = NSAppearance(named: ThemeEngine.shared.palette.isDark ? .darkAqua : .aqua)
         // Rescan on open: the user may have just installed an agent.
         AgentLauncher.shared.refresh()
         showWindow(nil)
@@ -161,7 +172,7 @@ private struct GeneralPane: View {
                 Footnote("Applies to ⌘T and to new agent tabs. Spaces without a folder fall back to your home folder.")
             }
             Section {
-                Toggle("Ask before closing a split that is still running something", isOn: $settings.confirmClosingBusyPane)
+                Toggle("Ask before closing a pane with a running process", isOn: $settings.confirmClosingBusyPane)
             } footer: {
                 Footnote("Closing a whole tab never asks: ⇧⌘T brings it back with its processes still running.")
             }
@@ -221,7 +232,7 @@ private struct AgentsPane: View {
                     }
                 }
             } footer: {
-                Footnote("Arcty finds agents on your shell's PATH. Any of them is tracked — status, “needs you” and notifications — whether you start it from the launcher or type it yourself.")
+                Footnote("Arcty finds agents on your shell's PATH and tracks them however you start them: from the launcher or by typing the command.")
             }
             Section {
                 LabeledContent {
@@ -285,8 +296,8 @@ private struct NotificationsPane: View {
     var body: some View {
         Form {
             Section {
-                Toggle("When an agent needs your input", isOn: $settings.notifyWhenWaiting)
-                Toggle("When an agent finishes", isOn: $settings.notifyWhenFinished)
+                Toggle("When an agent needs you", isOn: $settings.notifyWhenWaiting)
+                Toggle("When an agent is done", isOn: $settings.notifyWhenFinished)
                 LabeledContent("Only after turns longer than") {
                     HStack(spacing: 6) {
                         Text("\(settings.finishedMinimumSeconds) s").monospacedDigit()
@@ -380,7 +391,7 @@ private struct AdvancedPane: View {
         }
         .formStyle(.grouped)
         .confirmationDialog("Reset all settings?", isPresented: $confirmReset) {
-            Button("Reset", role: .destructive) { settings.resetToDefaults() }
+            Button("Reset All Settings", role: .destructive) { settings.resetToDefaults() }
         } message: {
             Text("Your spaces, tabs and Ghostty config are not affected.")
         }

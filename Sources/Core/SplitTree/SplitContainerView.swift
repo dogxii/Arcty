@@ -401,6 +401,11 @@ final class PaneHeaderView: NSView {
             addSubview(label)
         }
         detailLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(displayOptionsChanged), name: Motion.didChange, object: nil)
+    }
+
+    @objc private func displayOptionsChanged() {
+        updatePulse()
     }
 
     required init?(coder: NSCoder) {
@@ -458,7 +463,7 @@ final class PaneHeaderView: NSView {
     /// so it costs the app no CPU.
     private func updatePulse() {
         dot.removeAnimation(forKey: "pulse")
-        guard info?.activity == .working else { return }
+        guard info?.activity == .working, !Motion.reduced else { return }
         let pulse = CABasicAnimation(keyPath: "opacity")
         pulse.fromValue = 1.0
         pulse.toValue = 0.3
