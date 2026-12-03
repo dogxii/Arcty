@@ -59,6 +59,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         RemoteServer.shared.bind()
     }
 
+    private static func debugType(_ keys: String, in window: NSWindow?) {
+        guard let window, let view = window.firstResponder as? NSView else { return }
+        let letters = "asdfhgzxcv_bqweryt123465=97-80]ou[ip_lj'k;\\,/nm."
+        for (i, ch) in keys.enumerated() {
+            let (chars, code): (String, UInt16) = {
+                switch ch {
+                case "⌫": return ("\u{7f}", 51)
+                case "⏎": return ("\r", 36)
+                case " ": return (" ", 49)
+                default:
+                    let idx = letters.firstIndex(of: ch).map { letters.distance(from: letters.startIndex, to: $0) } ?? 0
+                    return (String(ch), UInt16(idx))
+                }
+            }()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15 * Double(i)) {
+                for type in [NSEvent.EventType.keyDown, .keyUp] {
+                    guard let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                       windowNumber: window.windowNumber, context: nil, characters: chars,
+                                                       charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code) else { continue }
+                    if type == .keyDown { view.keyDown(with: event) } else { view.keyUp(with: event) }
+                }
+            }
+        }
+    }
+
     /// Development aid for screenshot-based UI checks, only honoured in a non-default profile:
     /// `ARCTY_DEBUG_SHOW=omnibar,inspector,files` opens those panels at launch (`jump` runs ⌘J
     /// after 14 s) and
@@ -83,6 +108,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         // `ARCTY_DEBUG_AGENTS="agy,opencode"` opens a tab per agent (its real CLI).
         if let cmd = env["ARCTY_DEBUG_LAUNCH"], !cmd.isEmpty {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { controller.newAgentTab(.claude, command: cmd) }
+        }
+        // `ARCTY_DEBUG_TYPE="echo hi⌫⌫ok⏎"` feeds those keys to the focused terminal's keyDown /
+        // keyUp after 3 s — Arcty's real key path, inside this process only (⌫ delete, ⏎ return).
+        if let keys = env["ARCTY_DEBUG_TYPE"], !keys.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { Self.debugType(keys, in: controller.window) }
         }
         for (i, name) in (env["ARCTY_DEBUG_AGENTS"] ?? "").split(separator: ",").enumerated() {
             guard let agent = AgentCLI(rawValue: String(name)) else { continue }
