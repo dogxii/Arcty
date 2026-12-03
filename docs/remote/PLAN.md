@@ -56,7 +56,8 @@ sidebar shows. `RemoteScreen` = the VT text of the visible screen (SGR colors on
       Bonjour discovery and reconnect; agent list ("Needs you" first, by space); pane view with
       ANSI screen, detected choices (`1. Yes`, `Allow once`…), key bar (Esc ⇥ ↑ ↓ ^C ⏎),
       composer; demo mode for App Review.
-- [ ] **M4 Push** — when the app isn't open. Needs an APNs key, which can't ship inside the Mac
+- [ ] **M4 Push** (deferred; protocol leaves room: hellos are Codable, a later optional
+      `pushToken` field stays compatible with v1) — when the app isn't open. Needs an APNs key, which can't ship inside the Mac
       app: a tiny relay (e.g. Cloudflare Worker) holds it; payloads are end-to-end encrypted and
       decrypted by a Notification Service Extension, so the relay sees nothing.
 - [ ] **M5 Release** — icon, screenshots, privacy policy ("no data collected"), review notes,
@@ -66,8 +67,14 @@ sidebar shows. `RemoteScreen` = the VT text of the visible screen (SGR colors on
 
 ```
 cd iOS && xcodegen          # writes ArctyRemote.xcodeproj (not committed)
-open ArctyRemote.xcodeproj  # set your team in Signing to run on a device
+open ArctyRemote.xcodeproj  # pick an iPhone and Run
 ```
+
+Signing lives in `Config/Signing.xcconfig` (App Store bundle ID `dev.arcty.remote`). Put your team
+in `Config/Local.xcconfig` (gitignored). A free Personal Team works on your own iPhone for 7 days
+at a time; give it a different bundle ID (`dev.arcty.remote.dev`) so the real one stays free for
+the paid account. First install: enable Developer Mode on the phone, then trust the developer in
+Settings › General › VPN & Device Management.
 
 Simulator hooks (DEBUG builds, pass with `SIMCTL_CHILD_` prefix to `xcrun simctl launch`):
 `ARCTY_DEMO=1`, `ARCTY_PAIR_LINK=<arcty://pair…>`, `ARCTY_OPEN_PANE=<paneID>`, `ARCTY_DEBUG_PICK=<n>`.
@@ -86,11 +93,15 @@ $R --profile /tmp/phone.json key <paneID> enter
 
 The dev profile listens on 47822, the everyday app on 47821.
 
-## Open decisions (owner)
+## Decisions
 
-- Apple Developer account / team ID, bundle ID (`dev.arcty.remote`?), App Store name.
-- Agent logos in an App Store app (third-party trademarks, guideline 5.2): ship them, or use
-  neutral tiles + names on iOS.
-- M4 relay hosting.
-- Export compliance answer in App Store Connect: the app implements its own encrypted protocol
-  (Noise on CryptoKit), so `ITSAppUsesNonExemptEncryption` is left unset until decided.
+- Name "Arcty" (display) / "Arcty Remote" (product), bundle ID `dev.arcty.remote`. Developer
+  Program enrollment is still to come; until then, Personal Team builds as above.
+- Agent logos: kept for now, revisit before submission (guideline 5.2). The fallback is neutral
+  tiles + names on iOS.
+- Push (M4): deferred.
+- Export compliance: `ITSAppUsesNonExemptEncryption = NO`. All cryptography is Apple's CryptoKit
+  (X25519, ChaCha20-Poly1305, SHA-256/HMAC), standard algorithms used only to authenticate and
+  protect the user's own data between their own devices; mass-market and open source. This is
+  an engineering judgment, not legal advice: if App Review asks, answer the questionnaire to
+  match (uses encryption: yes; only Apple OS-provided / exempt).

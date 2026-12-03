@@ -1,0 +1,15 @@
+// Signing and identity for Arcty Remote.
+//
+// Machine-specific overrides go in Local.xcconfig next to this file (gitignored), e.g.:
+//
+//   DEVELOPMENT_TEAM = ABCDE12345
+//   PRODUCT_BUNDLE_IDENTIFIER = dev.arcty.remote.dev
+//
+// With a free (Personal Team) account, use a different bundle ID like the one above: bundle IDs
+// are unique across teams, and the App Store ID below must stay free for the paid account.
+
+PRODUCT_BUNDLE_IDENTIFIER = dev.arcty.remote
+CODE_SIGN_STYLE = Automatic
+DEVELOPMENT_TEAM =
+
+#include? "Local.xcconfig"

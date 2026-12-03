@@ -8,12 +8,14 @@ options:
 packages:
   ArctyRemoteKit:
     path: ../RemoteKit
+configFiles:
+  Debug: Config/Signing.xcconfig      # team + bundle ID; overrides in Config/Local.xcconfig
+  Release: Config/Signing.xcconfig
 settings:
   base:
     SWIFT_VERSION: "6.0"
     MARKETING_VERSION: "1.0"
     CURRENT_PROJECT_VERSION: "1"
-    DEVELOPMENT_TEAM: ""   # set your team ID to run on a device / archive
 targets:
   ArctyRemote:
     type: application
@@ -25,7 +27,6 @@ targets:
         product: ArctyRemoteKit
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.arcty.remote
         PRODUCT_NAME: Arcty Remote
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -41,6 +42,8 @@ targets:
       path: ArctyRemote/Info.plist
       properties:
         NSBonjourServices: [_arcty._tcp]
+        # Only Apple's built-in crypto (CryptoKit), standard algorithms; see docs/remote/PLAN.md.
+        ITSAppUsesNonExemptEncryption: false
         CFBundleURLTypes:
           - CFBundleURLName: dev.arcty.remote.pair
             CFBundleURLSchemes: [arcty]
