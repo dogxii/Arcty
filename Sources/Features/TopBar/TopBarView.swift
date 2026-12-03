@@ -71,7 +71,7 @@ public struct TopBarView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 10.5))
-                    Text("Jump to tab, path, worktree…")
+                    Text("Search tabs, folders, commands…")
                         .font(.system(size: 11, design: .monospaced))
                         .lineLimit(1)
                     Spacer(minLength: 8)

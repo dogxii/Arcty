@@ -611,6 +611,10 @@ public final class MainWindowController: NSWindowController {
     }
 
     @objc public func toggleOmnibar(_ sender: Any? = nil) {
+        toggleOmnibar(initialQuery: "")
+    }
+
+    public func toggleOmnibar(initialQuery: String) {
         if isOmnibarVisible {
             omnibarBackdrop?.removeFromSuperview()
             omnibarBackdrop = nil
@@ -627,9 +631,18 @@ public final class MainWindowController: NSWindowController {
             self?.toggleOmnibar()
         }
 
-        let omnibar = OmnibarView(store: store, theme: theme) { [weak self] in
-            self?.toggleOmnibar()
-        }
+        let omnibar = OmnibarView(
+            store: store,
+            theme: theme,
+            initialQuery: initialQuery,
+            onCommand: { [weak self] command in
+                self?.perform(command)
+            },
+            onDismiss: { [weak self] in
+                guard let self, self.isOmnibarVisible else { return }
+                self.toggleOmnibar()
+            }
+        )
         let host = NSHostingView(rootView: omnibar)
         host.translatesAutoresizingMaskIntoConstraints = false
         backdrop.addSubview(host)
@@ -640,6 +653,28 @@ public final class MainWindowController: NSWindowController {
 
         rootView.addSubview(backdrop)
         omnibarBackdrop = backdrop
+    }
+
+    private func perform(_ command: OmnibarCommand) {
+        switch command {
+        case .newTab: newTab()
+        case .newSpace: promptCreateSpace()
+        case .splitRight: splitHorizontal()
+        case .splitDown: splitVertical()
+        case .closePane: closeActiveTab()
+        case .reopenClosedTab: reopenClosedTab()
+        case .renameTab: renameActiveTab()
+        case .saveBlueprint:
+            if let tabID = store.state.activeTabID { promptSaveBlueprint(tabID) }
+        case .toggleSidebar: toggleSidebar()
+        case .toggleInspector: toggleInspector()
+        case .toggleComposer: toggleComposer()
+        case .biggerText: increaseFontSize()
+        case .smallerText: decreaseFontSize()
+        case .resetText: resetFontSize()
+        case .openConfig: openGhosttyConfig()
+        case .reloadConfig: reloadGhosttyConfig()
+        }
     }
 
     private func promptCreateSpace() {

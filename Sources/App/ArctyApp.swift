@@ -38,7 +38,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
         DispatchQueue.main.async {
             controller.focusActiveTerminal()
+            Self.applyDebugHooks(controller)
         }
+    }
+
+    /// Development aid for screenshot-based UI checks, only honoured in a non-default profile:
+    /// `ARCTY_DEBUG_SHOW=omnibar,inspector,composer` opens those panels at launch and
+    /// `ARCTY_DEBUG_QUERY` pre-fills the Omnibar.
+    private static func applyDebugHooks(_ controller: MainWindowController) {
+        guard AppProfile.name != nil else { return }
+        let env = ProcessInfo.processInfo.environment
+        let panels = Set((env["ARCTY_DEBUG_SHOW"] ?? "").split(separator: ",").map(String.init))
+        if panels.contains("inspector"), !WorkspaceStore.shared.state.inspectorVisible { controller.toggleInspector() }
+        if panels.contains("composer") { controller.toggleComposer() }
+        if panels.contains("omnibar") { controller.toggleOmnibar(initialQuery: env["ARCTY_DEBUG_QUERY"] ?? "") }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
