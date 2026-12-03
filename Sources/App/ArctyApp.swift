@@ -5,8 +5,23 @@ import UserNotifications
 final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     private var mainWindowController: MainWindowController?
 
+    /// Arcty opened from a shell inside Claude Code (`open Arcty.app`) inherits that session's
+    /// markers, and every terminal would pass them on: a Claude started there believes it is a
+    /// sub-agent ("Transcript saving is off — inherited CLAUDE_CODE_CHILD_SESSION marker").
+    /// Only the per-session markers go; user configuration (`CLAUDE_CODE_USE_BEDROCK`…) stays.
+    static func dropInheritedAgentSession() {
+        let markers = [
+            "CLAUDECODE", "CLAUDE_PID", "CLAUDE_EFFORT",
+            "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_EXECPATH", "CLAUDE_CODE_SESSION_ID",
+            "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_CHILD_NOTES_DIR",
+            "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN"
+        ]
+        for name in markers { unsetenv(name) }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
+        Self.dropInheritedAgentSession()
 
         if let resPath = Bundle.main.resourcePath {
             let ghosttyRes = (resPath as NSString).appendingPathComponent("ghostty")
