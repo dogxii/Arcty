@@ -25,7 +25,7 @@ public struct SidebarView: View {
     @State private var dropTargetTabID: String?
     @State private var worktrees: [GitWorktreeInfo] = []
     @State private var worktreeRepoRoot: String?
-    @State private var worktreesExpanded: Bool = true
+    @AppStorage("sidebar.worktreesExpanded") private var worktreesExpanded: Bool = false
     @State private var blueprintsExpanded: Bool = true
     @Namespace private var selectionNamespace
 
@@ -644,32 +644,40 @@ private struct SidebarTabRow: View {
         store.aggregateActivity(of: tab)
     }
 
-    /// Second line. Agent tab: status and Claude's topic ("Needs input · Fix login bug").
-    /// Shell tab: git branch and the job currently running (e.g. "npm").
-    private var subtitle: String? {
-        guard let pane = primaryPane else { return nil }
-        if nestedPanes.isEmpty, pane.agentCLI != .none {
-            var parts: [String] = []
-            switch pane.activity {
-            case .waiting: parts.append("Needs input")
-            case .finished: parts.append("Done")
-            default: break
-            }
-            if let topic = pane.agentTopic { parts.append(topic) }
-            if parts.isEmpty { parts.append(pane.agentCLI.displayName) }
-            return parts.joined(separator: " · ")
+    /// One line per tab. A tab running a single agent is named after what that agent is doing
+    /// ("Fix login bug") — three Claude tabs in one repo would otherwise all read "demo-repo".
+    /// The folder stays in the title bar and the tooltip.
+    private var rowTitle: String {
+        if tab.customTitle == nil, nestedPanes.isEmpty, let topic = primaryPane?.agentTopic {
+            return topic
         }
-        var parts: [String] = []
+        return displayTitle
+    }
+
+    /// Quiet trailing hint for shell tabs: the job that is running ("npm", "cargo").
+    private var trailingHint: String? {
+        guard let pane = primaryPane, pane.agentCLI == .none, nestedPanes.isEmpty else { return nil }
+        return pane.runningCommand
+    }
+
+    private var tooltip: String {
+        guard let pane = primaryPane else { return displayTitle }
+        var parts = [WorkspaceStore.folderLabel(for: pane.cwd)]
         if let branch = pane.gitBranch, !branch.isEmpty { parts.append(branch) }
-        if pane.agentCLI == .none, let job = pane.runningCommand { parts.append(job) }
-        if tab.customTitle != nil { parts.insert(WorkspaceStore.folderLabel(for: pane.cwd), at: 0) }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        switch activity {
+        case .waiting: parts.append("needs your input")
+        case .finished: parts.append("finished while you were away")
+        case .working: parts.append("working")
+        default: break
+        }
+        return parts.joined(separator: " · ") + "\nDouble-click to rename"
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             mainRow
-            if !nestedPanes.isEmpty {
+            // Panes of the selected tab only; other tabs stay one line.
+            if isSelected, !nestedPanes.isEmpty {
                 let names = store.paneNames(in: tab)
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(nestedPanes) { pane in
@@ -679,6 +687,7 @@ private struct SidebarTabRow: View {
                 .padding(.bottom, 4)
             }
         }
+        .animation(DS.spring, value: isSelected)
     }
 
     private func nestedPaneRow(_ pane: PaneMetadata, name: String) -> some View {
@@ -687,12 +696,7 @@ private struct SidebarTabRow: View {
             return id
         }()
         let isFocused = focusedPaneID == pane.id
-        var detail = pane.agentTopic ?? ""
-        switch pane.activity {
-        case .waiting: detail = detail.isEmpty ? "Needs input" : "Needs input · \(detail)"
-        case .finished: detail = detail.isEmpty ? "Done" : "Done · \(detail)"
-        default: break
-        }
+        let detail = pane.agentTopic ?? ""
         return HStack(spacing: 7) {
             Group {
                 if pane.agentCLI != .none {
@@ -712,25 +716,18 @@ private struct SidebarTabRow: View {
             if !detail.isEmpty {
                 Text(detail)
                     .font(DS.ui(12))
-                    .foregroundColor(Self.detailColor(pane.activity, palette: palette))
+                    .foregroundColor(palette.textMuted.swiftUIColor)
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
         }
-        .padding(.leading, 8)
+        .padding(.leading, 14)
         .padding(.trailing, 8)
-        .frame(height: 24)
+        .frame(height: 26)
+        .transition(.opacity.combined(with: .move(edge: .top)))
         .contentShape(Rectangle())
         .onTapGesture { store.focusPane(pane.id) }
         .help("\(name) — \(WorkspaceStore.folderLabel(for: pane.cwd))")
-    }
-
-    static func detailColor(_ activity: PaneActivity, palette: ThemeEngine.Palette) -> Color {
-        switch activity {
-        case .waiting: return palette.amberWaiting.swiftUIColor
-        case .finished: return palette.accent.swiftUIColor
-        default: return palette.textMuted.swiftUIColor
-        }
     }
 
     private var mainRow: some View {
@@ -738,21 +735,20 @@ private struct SidebarTabRow: View {
             statusIndicator
                 .frame(width: 24)
 
-            VStack(alignment: .leading, spacing: 1) {
-                Text(displayTitle)
-                    .font(DS.ui(13, isSelected ? .semibold : .regular))
-                    .foregroundColor(isSelected ? palette.textPrimary.swiftUIColor : palette.textSecondary.swiftUIColor)
-                    .lineLimit(1)
-
-                if let subtitle {
-                    Text(subtitle)
-                        .font(DS.ui(11.5))
-                        .foregroundColor(nestedPanes.isEmpty ? Self.detailColor(primaryPane?.activity ?? .idle, palette: palette) : palette.textMuted.swiftUIColor)
-                        .lineLimit(1)
-                }
-            }
+            Text(rowTitle)
+                .font(DS.ui(13, isSelected ? .medium : .regular))
+                .foregroundColor(isSelected ? palette.textPrimary.swiftUIColor : palette.textSecondary.swiftUIColor)
+                .lineLimit(1)
+                .truncationMode(.tail)
 
             Spacer(minLength: 4)
+
+            if let hint = trailingHint, !isHovered {
+                Text(hint)
+                    .font(DS.ui(11.5))
+                    .foregroundColor(palette.textMuted.swiftUIColor)
+                    .lineLimit(1)
+            }
 
             if isHovered && !tab.isPinned {
                 Button(action: onClose) {
@@ -766,8 +762,7 @@ private struct SidebarTabRow: View {
             }
         }
         .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .frame(minHeight: 34)
+        .frame(height: 34)
         .background {
             if isSelected {
                 RoundedRectangle(cornerRadius: DS.radiusMedium, style: .continuous)
@@ -786,7 +781,7 @@ private struct SidebarTabRow: View {
         .onHover { hovering in
             withAnimation(DS.quickEase) { isHovered = hovering }
         }
-        .help("Double-click to rename")
+        .help(tooltip)
         .contextMenu {
             Button("Rename Tab…", action: onRename)
             Button(tab.isPinned ? "Unpin Tab" : "Pin Tab") {

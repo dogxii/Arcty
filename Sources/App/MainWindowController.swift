@@ -506,16 +506,20 @@ public final class MainWindowController: NSWindowController {
     private func updatePaneHeaders() {
         guard let tab = store.activeTab else { return }
         let names = store.paneNames(in: tab)
+        // Folder / branch shared by the tab are already in the title bar; a header only names
+        // them when its pane is somewhere else (first pane = baseline, so focus moves don't
+        // make headers flicker).
+        let baseline = tab.rootNode.allTerminalPaneIDs.first.flatMap { store.state.panes[$0] }
         var infos: [String: PaneHeaderInfo] = [:]
         for leafID in tab.rootNode.allLeafIDs {
             guard case .terminal(let paneID) = tab.rootNode.content(forLeafID: leafID),
                   let pane = store.state.panes[paneID] else { continue }
-            infos[leafID] = Self.headerInfo(for: pane, name: names[paneID] ?? pane.displayName)
+            infos[leafID] = Self.headerInfo(for: pane, name: names[paneID] ?? pane.displayName, baseline: baseline)
         }
         splitContainer.updateHeaders(infos)
     }
 
-    private static func headerInfo(for pane: PaneMetadata, name: String) -> PaneHeaderInfo {
+    private static func headerInfo(for pane: PaneMetadata, name: String, baseline: PaneMetadata?) -> PaneHeaderInfo {
         let folder = WorkspaceStore.folderLabel(for: pane.cwd)
         var detail: String?
         switch pane.activity {
@@ -526,9 +530,9 @@ public final class MainWindowController: NSWindowController {
         if let topic = pane.agentTopic {
             detail = detail.map { "\($0) · \(topic)" } ?? topic
         }
-        // When the folder already is the name, don't repeat it on the right.
-        var location: [String] = name == folder ? [] : [folder]
-        if let branch = pane.gitBranch, !branch.isEmpty { location.append(branch) }
+        var location: [String] = []
+        if name != folder, pane.cwd != baseline?.cwd { location.append(folder) }
+        if let branch = pane.gitBranch, !branch.isEmpty, branch != baseline?.gitBranch { location.append(branch) }
         if let port = pane.listeningPorts.first {
             location.append(pane.listeningPorts.count > 1 ? ":\(port) +\(pane.listeningPorts.count - 1)" : ":\(port)")
         }

@@ -12,7 +12,10 @@ printf '\033]0;✳ Claude Code\007'; echo "Claude Code (fake)"; sleep 1
 for ((i=0; i<work; i++)); do
   if (( i % 2 )); then m='◑'; else m='◐'; fi
   printf '\033]0;%s %s\007' "$m" "$topic"
-  printf '\r✻ Working on: %s… (%ds · esc to interrupt)  ' "$topic" "$i"
+  # Redraw one status line in place, cut to the pane width so it never wraps.
+  line=$(printf '✻ Working on: %s… (%ds · esc to interrupt)' "$topic" "$i")
+  cols=$(tput cols 2>/dev/null || echo 80)
+  printf '\r\033[K%s' "${line:0:$((cols - 1))}"
   sleep 1
 done
 printf '\033]0;✳ %s\007' "$topic"; printf "\r\033[K"

@@ -638,10 +638,33 @@ public final class WorkspaceStore: ObservableObject {
         guard let exe = agent.executable else { return nil }
         let tab = createTab(cwd: cwd ?? focusedTerminalPane()?.cwd, title: agent.displayName)
         if let paneID = tab.rootNode.allTerminalPaneIDs.first {
-            pendingInput[paneID] = (command ?? exe) + "\n"
+            let text = (command ?? exe) + "\r"
+            if ZmxSessionManager.shared.executablePath != nil {
+                Self.typeWhenShellIsReady(text, session: ZmxSessionManager.makeSessionName(paneID: paneID))
+            } else {
+                pendingInput[paneID] = text
+            }
             state.panes[paneID]?.agentCLI = agent
         }
         return tab
+    }
+
+    /// Types `text` once the new shell's line editor is waiting for input, so the command isn't
+    /// echoed twice by type-ahead while rc files still load. Shells without a line editor (or
+    /// very slow rc files) get it after a few seconds anyway.
+    private nonisolated static func typeWhenShellIsReady(_ text: String, session: String) {
+        Task.detached(priority: .userInitiated) {
+            let zmx = ZmxSessionManager.shared
+            let deadline = Date().addingTimeInterval(8)
+            var pid: pid_t?
+            while Date() < deadline {
+                try? await Task.sleep(nanoseconds: 120_000_000)
+                if pid == nil { pid = zmx.sessionPID(session) }
+                guard let pid else { continue }
+                if ProcessInspector.lineEditorActive(shellPID: pid) == true { break }
+            }
+            zmx.sendText(text, to: session)
+        }
     }
 
     public func renameSpace(spaceID: String, name: String) {

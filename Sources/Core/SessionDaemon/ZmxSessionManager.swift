@@ -73,6 +73,18 @@ public final class ZmxSessionManager: Sendable {
             .map { ZmxSessionInfo(name: $0, rawLine: $0) }
     }
 
+    /// PID of the process a session runs (the shell), from `zmx list`.
+    public func sessionPID(_ sessionName: String) -> pid_t? {
+        guard let output = runZmx(arguments: ["list"]) else { return nil }
+        for line in output.split(whereSeparator: \.isNewline) {
+            let fields = line.split(whereSeparator: \.isWhitespace)
+            guard fields.contains(where: { $0 == "name=\(sessionName)" }),
+                  let pidField = fields.first(where: { $0.hasPrefix("pid=") }) else { continue }
+            return pid_t(pidField.dropFirst(4))
+        }
+        return nil
+    }
+
     /// Sends raw bytes to a live zmx session (used by Cmd+E Prompt Composer & Diff `@file#L10-20` injection).
     @discardableResult
     public func sendText(_ text: String, to sessionName: String, bracketedPaste: Bool = false) -> Bool {

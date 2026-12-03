@@ -45,6 +45,23 @@ enum ProcessInspector {
         }
     }
 
+    /// Whether the shell `shellPID` (the pid `zmx list` reports) is sitting in its line editor (zsh ZLE, readline,
+    /// fish): those switch the tty to non-canonical mode while they wait for a command. Typing
+    /// before that makes the terminal echo the text once more. nil when it can't be told.
+    static func lineEditorActive(shellPID shell: pid_t) -> Bool? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(shell, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+        let dev = dev_t(bitPattern: info.e_tdev)
+        guard dev != -1, let name = devname(dev, S_IFCHR) else { return nil }
+        let fd = open("/dev/" + String(cString: name), O_RDONLY | O_NOCTTY | O_NONBLOCK)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        var t = termios()
+        guard tcgetattr(fd, &t) == 0 else { return nil }
+        return (t.c_lflag & tcflag_t(ICANON)) == 0
+    }
+
     static func isAlive(_ pid: pid_t) -> Bool {
         kill(pid, 0) == 0 || errno == EPERM
     }

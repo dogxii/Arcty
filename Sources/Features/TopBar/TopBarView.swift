@@ -91,10 +91,6 @@ public struct TopBarView: View {
         ZStack {
             // Where you are, centered like a window title: agent · folder · branch · ports.
             HStack(spacing: 8) {
-                if let agent = activePane?.agentCLI, agent != .none {
-                    AgentGlyph(agent: agent, size: 16)
-                        .transition(.scale(scale: 0.6).combined(with: .opacity))
-                }
                 Text(activeFolderLabel)
                     .font(DS.ui(13, .semibold))
                     .foregroundColor(p.textPrimary.swiftUIColor)
@@ -116,7 +112,6 @@ public struct TopBarView: View {
                     PortPill(port: port, palette: p)
                 }
             }
-            .animation(DS.spring, value: activePane?.agentCLI)
             .frame(maxWidth: 520)
 
             HStack(spacing: 2) {
@@ -158,12 +153,11 @@ public struct TopBarView: View {
                                 }
                             }
                             Text(verbatim: attentionLabel)
-                                .font(DS.ui(12, .semibold))
+                                .font(DS.ui(12, .medium))
                                 .foregroundColor(tint.swiftUIColor)
-                            KeyCap(text: "⌘J", palette: p)
                         }
                         .padding(.leading, 4)
-                        .padding(.trailing, 4)
+                        .padding(.trailing, 10)
                         .frame(height: 26)
                         .background(
                             Capsule(style: .continuous)
