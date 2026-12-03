@@ -6,7 +6,7 @@ import SwiftUI
 public enum InspectorTab: String, CaseIterable {
     case diff = "Changes"
     case preview = "Preview"
-    case artifacts = "Artifacts"
+    case files = "Files"
 }
 
 /// opencode-rune inspired collapsible right-side Review & Preview Inspector Drawer.
@@ -29,7 +29,7 @@ public struct InspectorDrawerView: View {
     @State private var filesListExpanded: Bool = true
     @State private var toastMessage: String?
     @State private var previewURL: URL?
-    @State private var discoveredArtifacts: [URL] = []
+    @StateObject private var fileTree = FileTreeModel()
     @Namespace private var tabNamespace
 
     public var onInjectReference: (String) -> Void
@@ -86,15 +86,7 @@ public struct InspectorDrawerView: View {
                     RoundedRectangle(cornerRadius: DS.radiusMedium, style: .continuous)
                         .fill(p.field.swiftUIColor)
                 )
-                Spacer()
-                Button(action: refreshCurrentTab) {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 11, weight: .medium))
-                        .frame(width: 24, height: 24)
-                }
-                .buttonStyle(GhostButtonStyle(palette: p))
-                .help("Refresh")
-                .accessibilityLabel("Refresh")
+                Spacer(minLength: 4)
 
                 Button(action: onClose) {
                     Image(systemName: "xmark")
@@ -113,11 +105,12 @@ public struct InspectorDrawerView: View {
                 diffContent(palette: p)
             case .preview:
                 previewContent(palette: p)
-            case .artifacts:
-                artifactsContent(palette: p)
+            case .files:
+                filesContent(palette: p)
             }
         }
         .onAppear {
+            if store.requestedInspectorTab == 2 { activeTab = .files }
             if let pending = store.activePreviewURL {
                 previewURL = pending
                 if store.requestedInspectorTab == 1 {
@@ -477,53 +470,29 @@ public struct InspectorDrawerView: View {
                 NativeFilePreviewHost(url: url, palette: p)
             }
         } else {
-            emptyState("Nothing to preview", detail: "Pick a file from Artifacts, or ⌘-click a path in the terminal.", icon: "doc.richtext", palette: p)
+            emptyState("Nothing to preview", detail: "Pick a file in Files, or ⌘-click a path in the terminal.", icon: "doc.richtext", palette: p)
         }
     }
 
-    @ViewBuilder
-    private func artifactsContent(palette p: ThemeEngine.Palette) -> some View {
-        if discoveredArtifacts.isEmpty {
-            emptyState("No artifacts yet", detail: "Markdown files and images your agents write in this project appear here.", icon: "sparkles.rectangle.stack", palette: p)
-        } else {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 4) {
-                    ForEach(discoveredArtifacts, id: \.path) { url in
-                        Button {
-                            previewURL = url
-                            activeTab = .preview
-                        } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: iconForFile(url))
-                                    .font(.system(size: 13))
-                                    .foregroundColor(p.textSecondary.swiftUIColor)
-                                    .frame(width: 28, height: 28)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                            .fill(p.surfaceHover.swiftUIColor)
-                                    )
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(url.lastPathComponent)
-                                        .font(DS.ui(12.5, .medium))
-                                        .foregroundColor(p.textPrimary.swiftUIColor)
-                                        .lineLimit(1)
-                                    Text(url.deletingLastPathComponent().lastPathComponent)
-                                        .font(DS.ui(11))
-                                        .foregroundColor(p.textMuted.swiftUIColor)
-                                        .lineLimit(1)
-                                }
-                                Spacer()
-                            }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 6)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(HoverFillStyle(palette: p))
-                    }
-                }
-                .padding(8)
-            }
-        }
+    private func filesContent(palette p: ThemeEngine.Palette) -> some View {
+        FileTreeView(
+            model: fileTree,
+            palette: p,
+            changes: Dictionary((repoSnapshot?.files ?? []).map { ($0.path, $0.status) }, uniquingKeysWith: { a, _ in a }),
+            repoRoot: repoSnapshot?.repoRoot,
+            onOpen: { url in
+                previewURL = url
+                withAnimation(DS.spring) { activeTab = .preview }
+            },
+            onSendToAgent: { url in injectWithToast("@\(relativePath(url)) ") }
+        )
+    }
+
+    /// Repo-relative when inside the repo (what agents expect after "@"), else absolute.
+    private func relativePath(_ url: URL) -> String {
+        guard let root = repoSnapshot?.repoRoot else { return url.path }
+        let prefix = root.hasSuffix("/") ? root : root + "/"
+        return url.path.hasPrefix(prefix) ? String(url.path.dropFirst(prefix.count)) : url.path
     }
 
     private func emptyState(_ text: String, detail: String? = nil, icon: String, palette p: ThemeEngine.Palette) -> some View {
@@ -557,14 +526,16 @@ public struct InspectorDrawerView: View {
         let started = Date()
         DispatchQueue.global(qos: .userInitiated).async {
             let snap = GitInspectorService.loadRepoSnapshot(at: cwd)
-            let artifacts = Self.scanRecentArtifacts(cwd: cwd)
             DispatchQueue.main.async {
                 self.refreshInFlight = false
                 self.lastRefreshEnd = Date()
                 self.lastRefreshCost = self.lastRefreshEnd.timeIntervalSince(started)
                 guard cwd == self.activeCwd else { return }
                 if self.repoSnapshot != snap { self.repoSnapshot = snap }
-                if self.discoveredArtifacts != artifacts { self.discoveredArtifacts = artifacts }
+                if self.activeTab == .files {
+                    self.fileTree.setRoot(snap?.repoRoot ?? cwd)
+                    self.fileTree.refresh()
+                }
                 if let snap, let first = snap.files.first {
                     if self.selectedDiffFile == nil || !snap.files.contains(where: { $0.path == self.selectedDiffFile }) {
                         self.diffLoaded = false
@@ -590,56 +561,6 @@ public struct InspectorDrawerView: View {
                 self.diffLoaded = true
             }
         }
-    }
-
-    private nonisolated static func scanRecentArtifacts(cwd: String) -> [URL] {
-        let fm = FileManager.default
-        let exts: Set<String> = ["md", "png", "jpg", "jpeg", "webp", "svg", "pdf"]
-        var urls: [URL] = []
-
-        // 1. Top-level & docs/ inside current workspace
-        let searchRoots = [
-            URL(fileURLWithPath: cwd),
-            URL(fileURLWithPath: cwd).appendingPathComponent("docs"),
-            fm.homeDirectoryForCurrentUser.appendingPathComponent(".claude/plans")
-        ]
-
-        for root in searchRoots {
-            guard let items = try? fm.contentsOfDirectory(
-                at: root,
-                includingPropertiesForKeys: [.contentModificationDateKey],
-                options: [.skipsHiddenFiles]
-            ) else { continue }
-            for item in items where exts.contains(item.pathExtension.lowercased()) {
-                urls.append(item)
-            }
-        }
-
-        // 2. Recent agy CLI artifacts (~/.gemini/antigravity-cli/brain/*/*.md)
-        let agyBrain = fm.homeDirectoryForCurrentUser.appendingPathComponent(".gemini/antigravity-cli/brain")
-        if let sessions = try? fm.contentsOfDirectory(
-            at: agyBrain,
-            includingPropertiesForKeys: [.contentModificationDateKey],
-            options: [.skipsHiddenFiles]
-        ) {
-            let latestSessions = sessions
-                .sorted { modDate($0) > modDate($1) }
-                .prefix(4)
-            for sessionDir in latestSessions {
-                if let items = try? fm.contentsOfDirectory(at: sessionDir, includingPropertiesForKeys: [.contentModificationDateKey], options: [.skipsHiddenFiles]) {
-                    urls.append(contentsOf: items.filter { exts.contains($0.pathExtension.lowercased()) })
-                }
-            }
-        }
-
-        return urls
-            .sorted { modDate($0) > modDate($1) }
-            .prefix(25)
-            .map { $0 }
-    }
-
-    private nonisolated static func modDate(_ url: URL) -> Date {
-        (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
     }
 
     private func iconForFile(_ url: URL) -> String {

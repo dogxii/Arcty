@@ -178,6 +178,12 @@ public struct SidebarView: View {
                                         }
                                     }
                                 }
+                                Divider()
+                                Button("Custom Color…") {
+                                    SpaceColorPanel.shared.pick(initial: space.accentHex) { hex in
+                                        store.setSpaceColor(spaceID: space.id, hex: hex)
+                                    }
+                                }
                             }
                             if store.state.spaces.count > 1 {
                                 Divider()
@@ -255,45 +261,25 @@ public struct SidebarView: View {
         .padding(.bottom, 2)
     }
 
-    /// Only says something when there is something to say.
+    /// Only says something when there is something to say: the zmx warning, and a brief
+    /// "Reopen" right after a tab closes (⇧⌘T and File › Reopen Closed Tab work any time).
     @ViewBuilder
     private func footer(palette p: ThemeEngine.Palette) -> some View {
         let zmxMissing = ZmxSessionManager.shared.executablePath == nil
-        if !store.state.closedTabs.isEmpty || zmxMissing {
-            VStack(alignment: .leading, spacing: 4) {
-                if zmxMissing {
-                    Label("Tabs close when you quit Arcty. Reinstall Arcty to keep them running.", systemImage: "exclamationmark.triangle.fill")
-                        .font(DS.ui(11.5))
-                        .foregroundColor(p.amberWaiting.swiftUIColor)
-                        .lineLimit(3)
-                        .padding(.horizontal, 8)
-                }
-                HStack(spacing: 8) {
-                    if !store.state.closedTabs.isEmpty {
-                        Button {
-                            _ = store.reopenLastClosedTab()
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "arrow.uturn.backward")
-                                    .font(.system(size: 11, weight: .medium))
-                                Text(verbatim: store.state.closedTabs.count == 1
-                                     ? "Reopen Tab"
-                                     : "Reopen Tab (\(store.state.closedTabs.count))")
-                                    .font(DS.ui(12))
-                                    .lineLimit(1)
-                            }
-                            .padding(.horizontal, 8)
-                            .frame(height: 26)
-                        }
-                        .buttonStyle(GhostButtonStyle(palette: p))
-                        .help("Reopen Closed Tab (⇧⌘T)")
-                    }
-                    Spacer(minLength: 0)
-                }
+        VStack(alignment: .leading, spacing: 4) {
+            if zmxMissing {
+                Label("Tabs close when you quit Arcty. Reinstall Arcty to keep them running.", systemImage: "exclamationmark.triangle.fill")
+                    .font(DS.ui(11.5))
+                    .foregroundColor(p.amberWaiting.swiftUIColor)
+                    .lineLimit(3)
+                    .padding(.horizontal, 8)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 8)
+            ReopenHint(closedAt: store.state.closedTabs.map(\.closedAt).max(), palette: p) {
+                _ = store.reopenLastClosedTab()
+            }
         }
+        .padding(.horizontal, 8)
+        .padding(.vertical, zmxMissing ? 8 : 4)
     }
 
     @ViewBuilder
@@ -558,21 +544,26 @@ private struct NewTabRow: View {
     let agents: [AgentCLI]
     let action: () -> Void
     let launch: (AgentCLI) -> Void
-    @State private var hovering = false
+    /// `ARCTY_DEBUG_SHOW=newtab` starts hovered, for screenshots.
+    @State private var hovering = ProcessInfo.processInfo.environment["ARCTY_DEBUG_SHOW"]?.contains("newtab") == true
 
     var body: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 4) {
             Button(action: action) {
                 HStack(spacing: 9) {
                     Image(systemName: "plus")
                         .font(.system(size: 11.5, weight: .semibold))
                         .frame(width: 24)
-                    Text("New Tab")
-                        .font(DS.ui(13))
-                    Spacer(minLength: 4)
-                    if hovering && agents.isEmpty {
-                        KeyCap(text: "⌘T", palette: palette)
+                    // On hover the agents take the room: "+" alone still opens a plain tab.
+                    if !showsAgents {
+                        Text("New Tab")
+                            .font(DS.ui(13))
                             .transition(.opacity)
+                        Spacer(minLength: 4)
+                        if hovering {
+                            KeyCap(text: "⌘T", palette: palette)
+                                .transition(.opacity)
+                        }
                     }
                 }
                 .foregroundColor(hovering ? palette.textSecondary.swiftUIColor : palette.textMuted.swiftUIColor)
@@ -581,14 +572,20 @@ private struct NewTabRow: View {
             .buttonStyle(PressableStyle(scale: 0.98))
             .help("New Tab (⌘T)")
 
-            if hovering {
-                HStack(spacing: 3) {
-                    ForEach(Array(agents.prefix(5).enumerated()), id: \.element) { idx, agent in
-                        AgentLaunchButton(agent: agent, palette: palette) { launch(agent) }
-                            .transition(.scale(scale: 0.5).combined(with: .opacity)
-                                .animation(DS.spring.delay(Double(idx) * 0.03)))
+            if showsAgents {
+                HorizontalWheelScroll {
+                    HStack(spacing: 2) {
+                        ForEach(Array(agents.enumerated()), id: \.element) { idx, agent in
+                            AgentLaunchButton(agent: agent, palette: palette) { launch(agent) }
+                                .transition(.scale(scale: 0.5).combined(with: .opacity)
+                                    .animation(DS.spring.delay(Double(idx) * 0.025)))
+                        }
                     }
+                    .padding(.horizontal, 2)
                 }
+                .frame(height: 28)
+                .mask(EdgeFade())
+                .transition(.opacity)
             }
         }
         .padding(.horizontal, 8)
@@ -608,6 +605,63 @@ private struct NewTabRow: View {
                 }
             }
         }
+    }
+
+    private var showsAgents: Bool { hovering && !agents.isEmpty }
+}
+
+/// Soft edges on a scrolling strip, so a cut-off icon reads as "more this way".
+private struct EdgeFade: View {
+    var body: some View {
+        LinearGradient(stops: [
+            .init(color: .clear, location: 0),
+            .init(color: .black, location: 0.06),
+            .init(color: .black, location: 0.9),
+            .init(color: .clear, location: 1)
+        ], startPoint: .leading, endPoint: .trailing)
+    }
+}
+
+/// A horizontal strip that also scrolls with a plain mouse wheel (AppKit only scrolls sideways
+/// with Shift held). When everything fits, wheel events go on to the sidebar.
+struct HorizontalWheelScroll<Content: View>: NSViewRepresentable {
+    @ViewBuilder var content: () -> Content
+
+    func makeNSView(context: Context) -> WheelScrollView {
+        let scroll = WheelScrollView()
+        scroll.drawsBackground = false
+        scroll.hasHorizontalScroller = false
+        scroll.hasVerticalScroller = false
+        scroll.verticalScrollElasticity = .none
+        scroll.horizontalScrollElasticity = .allowed
+        let host = NSHostingView(rootView: content())
+        host.translatesAutoresizingMaskIntoConstraints = false
+        scroll.documentView = host
+        let clip = scroll.contentView
+        NSLayoutConstraint.activate([
+            host.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
+            host.topAnchor.constraint(equalTo: clip.topAnchor),
+            host.bottomAnchor.constraint(equalTo: clip.bottomAnchor)
+        ])
+        return scroll
+    }
+
+    func updateNSView(_ scroll: WheelScrollView, context: Context) {
+        (scroll.documentView as? NSHostingView<Content>)?.rootView = content()
+    }
+}
+
+final class WheelScrollView: NSScrollView {
+    override func scrollWheel(with event: NSEvent) {
+        let overflow = (documentView?.frame.width ?? 0) - contentView.bounds.width
+        guard overflow > 0.5 else { return nextResponder?.scrollWheel(with: event) ?? () }
+        // Sideways gestures (trackpad, Shift+wheel) scroll natively.
+        guard abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX) else { return super.scrollWheel(with: event) }
+        let step = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : event.scrollingDeltaY * 12
+        var origin = contentView.bounds.origin
+        origin.x = min(max(0, origin.x - step), overflow)
+        contentView.scroll(to: origin)
+        reflectScrolledClipView(contentView)
     }
 }
 
@@ -705,6 +759,14 @@ private struct SidebarTabRow: View {
                         nestedPaneRow(pane, name: names[pane.id] ?? pane.displayName)
                     }
                 }
+                // Tree guide under the tab's icon: these rows belong to it.
+                .overlay(alignment: .leading) {
+                    Rectangle()
+                        .fill(palette.hairlineBorder.swiftUIColor)
+                        .frame(width: 1)
+                        .padding(.vertical, 5)
+                        .padding(.leading, 20)
+                }
                 .padding(.bottom, 4)
             }
         }
@@ -717,40 +779,43 @@ private struct SidebarTabRow: View {
             return id
         }()
         let isFocused = focusedPaneID == pane.id
-        let detail = pane.agentTopic ?? ""
+        // The logo already says which agent it is: the row says what it's doing. The name only
+        // shows when there's nothing better ("Claude 2", a shell's job or folder, your own name).
+        let title = pane.customName ?? pane.agentTopic ?? name
         return HStack(spacing: 7) {
             Group {
                 if pane.agentCLI != .none {
-                    AgentAvatar(agent: pane.agentCLI, activity: pane.activity, size: 13, palette: palette)
+                    AgentAvatar(agent: pane.agentCLI, activity: pane.activity, size: 14, palette: palette)
                 } else {
                     Circle()
                         .fill(pane.activity.dotColor(palette))
                         .frame(width: 6, height: 6)
                 }
             }
-            .frame(width: 24)
-            Text(name)
-                .font(DS.ui(12, isFocused ? .semibold : .regular))
+            .frame(width: 18)
+            Text(title)
+                .font(DS.ui(12, isFocused ? .medium : .regular))
                 .foregroundColor(isFocused ? palette.textPrimary.swiftUIColor : palette.textSecondary.swiftUIColor)
                 .lineLimit(1)
-                .layoutPriority(1)
-            if !detail.isEmpty {
-                Text(detail)
-                    .font(DS.ui(12))
-                    .foregroundColor(palette.textMuted.swiftUIColor)
-                    .lineLimit(1)
-            }
+                .truncationMode(.tail)
             Spacer(minLength: 0)
         }
-        .padding(.leading, 14)
+        .padding(.leading, 30)
         .padding(.trailing, 8)
         .frame(height: 26)
+        .background {
+            if isFocused {
+                RoundedRectangle(cornerRadius: DS.radiusSmall, style: .continuous)
+                    .fill(palette.surfaceHover.swiftUIColor)
+                    .padding(.leading, 24)
+            }
+        }
         .transition(.opacity.combined(with: .move(edge: .top)))
         .contentShape(Rectangle())
         .onTapGesture { store.focusPane(pane.id) }
-        .help("\(name) — \(WorkspaceStore.folderLabel(for: pane.cwd))")
+        .help([name, pane.agentTopic, WorkspaceStore.folderLabel(for: pane.cwd)].compactMap { $0 }.joined(separator: " — "))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([name, detail.isEmpty ? nil : detail, pane.activity.statusWord].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel([pane.agentCLI != .none ? pane.agentCLI.displayName : nil, title, pane.activity.statusWord].compactMap { $0 }.joined(separator: ", "))
         .accessibilityAddTraits(isFocused ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { store.focusPane(pane.id) }
     }
@@ -849,13 +914,19 @@ private struct SidebarTabRow: View {
 
     @ViewBuilder
     private var statusIndicator: some View {
-        if let agent = primaryAgent {
+        if isSplit {
+            // A split holds several panes: its row shows their combined state, not one agent's
+            // logo. Each pane has its own row (with its logo) underneath.
+            plainIndicator
+        } else if let agent = primaryAgent {
             AgentAvatar(agent: agent, activity: activity, size: 18, palette: palette)
                 .help([agent.displayName, activity.statusWord].compactMap { $0 }.joined(separator: " · "))
         } else {
             plainIndicator
         }
     }
+
+    private var isSplit: Bool { tab.rootNode.allTerminalPaneIDs.count > 1 }
 
     /// The agent the row is "about": the focused pane's agent, else the first agent in the tab.
     private var primaryAgent: AgentCLI? {
@@ -883,7 +954,7 @@ private struct SidebarTabRow: View {
                 .frame(width: 7, height: 7)
                 .help("Working")
         case .busy, .idle:
-            Image(systemName: tab.isPinned ? "pin" : "terminal")
+            Image(systemName: tab.isPinned ? "pin" : (isSplit ? "rectangle.split.2x1" : "terminal"))
                 .font(.system(size: 11.5, weight: .regular))
                 .foregroundColor(isSelected ? palette.textSecondary.swiftUIColor : palette.textMuted.swiftUIColor)
         }
@@ -959,5 +1030,78 @@ private struct TabRenameField: View {
             store.renameTab(tabID: tab.id, title: name)
         }
         if store.renamingTabID == tab.id { store.renamingTabID = nil }
+    }
+}
+
+/// The system color panel for a space's color: changes apply live as the user drags.
+@MainActor
+final class SpaceColorPanel: NSObject {
+    static let shared = SpaceColorPanel()
+    private var apply: ((String) -> Void)?
+
+    func pick(initial hex: String, apply: @escaping (String) -> Void) {
+        self.apply = nil // don't recolor the previous space while switching
+        let panel = NSColorPanel.shared
+        panel.showsAlpha = false
+        panel.color = NSColor(hex: hex) ?? .systemBlue
+        panel.setTarget(self)
+        panel.setAction(#selector(changed(_:)))
+        panel.isContinuous = true
+        self.apply = apply
+        panel.makeKeyAndOrderFront(nil)
+    }
+
+    @objc private func changed(_ panel: NSColorPanel) {
+        guard let rgb = panel.color.usingColorSpace(.sRGB) else { return }
+        let hex = String(format: "#%02X%02X%02X", Int(round(rgb.redComponent * 255)),
+                         Int(round(rgb.greenComponent * 255)), Int(round(rgb.blueComponent * 255)))
+        apply?(hex)
+    }
+}
+
+/// "Reopen Tab" for a few seconds after a tab closes, like an undo toast, then out of the way.
+private struct ReopenHint: View {
+    let closedAt: Date?
+    let palette: ThemeEngine.Palette
+    let reopen: () -> Void
+    @State private var visible = false
+    private static let lifetime: TimeInterval = 8
+
+    var body: some View {
+        Group {
+            if visible {
+                Button {
+                    visible = false
+                    reopen()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.uturn.backward")
+                            .font(.system(size: 10.5, weight: .medium))
+                        Text("Reopen Tab")
+                            .font(DS.ui(12))
+                        Spacer(minLength: 4)
+                        Text("⇧⌘T")
+                            .font(DS.ui(11))
+                            .foregroundColor(palette.textMuted.swiftUIColor)
+                    }
+                    .foregroundColor(palette.textSecondary.swiftUIColor)
+                    .padding(.horizontal, 8)
+                    .frame(height: 26)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(GhostButtonStyle(palette: palette))
+                .help("Reopen Closed Tab (⇧⌘T)")
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+        }
+        .animation(DS.ease, value: visible)
+        .task(id: closedAt) {
+            guard let closedAt else { visible = false; return }
+            let remaining = Self.lifetime - Date().timeIntervalSince(closedAt)
+            guard remaining > 0 else { visible = false; return }
+            visible = true
+            try? await Task.sleep(for: .seconds(remaining))
+            if !Task.isCancelled { visible = false }
+        }
     }
 }

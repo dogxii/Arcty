@@ -187,12 +187,12 @@ private struct AppearancePane: View {
     var body: some View {
         Form {
             Section {
-                Picker("Space color tint", selection: $settings.spaceTint) {
+                Picker("Window background", selection: $settings.spaceTint) {
                     ForEach(ArctySettings.TintStrength.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
             } footer: {
-                Footnote("Washes the window in the active space's color, so you can tell spaces apart at a glance. Right-click a space to change its color.")
+                Footnote("Tints the window around the terminal in the active space's color, so you can tell spaces apart at a glance. Right-click a space to change its color.")
             }
             Section("Splits") {
                 Toggle("Dim unfocused splits", isOn: $settings.dimInactiveSplits)

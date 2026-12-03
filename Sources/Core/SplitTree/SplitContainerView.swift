@@ -377,8 +377,11 @@ final class PaneHeaderView: NSView {
     private let detailLabel = NSTextField(labelWithString: "")
     private let locationLabel = NSTextField(labelWithString: "")
     private let bottomLine = CALayer()
+    private let closeButton = HeaderCloseButton()
     private var info: PaneHeaderInfo?
     private var focused = false
+    private var hovering = false
+    private var hoverArea: NSTrackingArea?
 
     override var mouseDownCanMoveWindow: Bool { false }
 
@@ -401,6 +404,10 @@ final class PaneHeaderView: NSView {
             addSubview(label)
         }
         detailLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        closeButton.onClick = { [weak self] in self?.onClose?() }
+        // `ARCTY_DEBUG_SHOW=paneclose` shows it without hovering, for screenshots.
+        closeButton.alphaValue = ProcessInfo.processInfo.environment["ARCTY_DEBUG_SHOW"]?.contains("paneclose") == true ? 1 : 0
+        addSubview(closeButton)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(displayOptionsChanged), name: Motion.didChange, object: nil)
     }
 
@@ -441,6 +448,7 @@ final class PaneHeaderView: NSView {
             avatar.configure(agent: info.agent, activity: info.activity, palette: palette, chrome: focused ? lifted : palette.terminalBg)
         }
         locationLabel.textColor = palette.textMuted
+        closeButton.palette = palette
         dot.backgroundColor = Self.dotColor(info.activity, palette: palette).cgColor
         switch info.activity {
         case .waiting: detailLabel.textColor = palette.amberWaiting
@@ -486,7 +494,10 @@ final class PaneHeaderView: NSView {
         let avatarSize = avatar.intrinsicContentSize
         avatar.frame = NSRect(x: 5, y: floor(midY - avatarSize.height / 2), width: avatarSize.width, height: avatarSize.height)
         let x0: CGFloat = (info?.agent ?? .none) != .none ? 29 : 24
-        let right: CGFloat = bounds.width - 10
+        // The close button sits at the far right; it appears on hover, its slot is always kept
+        // so nothing shifts when it does.
+        closeButton.frame = NSRect(x: bounds.width - 24, y: floor(midY - 9), width: 18, height: 18)
+        let right: CGFloat = bounds.width - 30
         // cellSize is the exact width the text needs; intrinsicContentSize runs a few points short
         // and truncates short names ("Claud…").
         let nameW = min(ceil(nameLabel.cell?.cellSize.width ?? 0) + 2, max(40, bounds.width * 0.4))
@@ -497,6 +508,26 @@ final class PaneHeaderView: NSView {
         locationLabel.frame = NSRect(x: right - locW, y: y, width: locW, height: labelH)
         let detailX = x0 + nameW + 8
         detailLabel.frame = NSRect(x: detailX, y: y, width: max(0, right - locW - 10 - detailX), height: labelH)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverArea { removeTrackingArea(hoverArea) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        hoverArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { setHovering(true) }
+    override func mouseExited(with event: NSEvent) { setHovering(false) }
+
+    private func setHovering(_ on: Bool) {
+        guard on != hovering else { return }
+        hovering = on
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = Motion.reduced ? 0 : 0.12
+            closeButton.animator().alphaValue = on ? 1 : 0
+        }
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -643,5 +674,61 @@ public final class HairlineDividerView: NSView {
         isDragging = false
         updateTheme(ThemeEngine.shared.palette)
         onDragEnded?(splitID)
+    }
+}
+
+/// Small "×" in a pane header: muted until hovered, then a soft fill. Keyboard and VoiceOver
+/// users have ⌘W and the header's context menu.
+@MainActor
+final class HeaderCloseButton: NSView {
+    var onClick: (() -> Void)?
+    var palette: ThemeEngine.Palette? { didSet { refresh() } }
+    private let icon = NSImageView()
+    private var hovering = false
+    private var area: NSTrackingArea?
+
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    init() {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 4
+        let config = NSImage.SymbolConfiguration(pointSize: 9, weight: .semibold)
+        icon.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close Pane")?.withSymbolConfiguration(config)
+        addSubview(icon)
+        toolTip = "Close Pane (⌘W)"
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel("Close Pane")
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layout() {
+        super.layout()
+        let size = NSSize(width: 10, height: 10)
+        icon.frame = NSRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let area { removeTrackingArea(area) }
+        let new = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
+        addTrackingArea(new)
+        area = new
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true; refresh() }
+    override func mouseExited(with event: NSEvent) { hovering = false; refresh() }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?() }
+    }
+    override func accessibilityPerformPress() -> Bool { onClick?(); return true }
+
+    private func refresh() {
+        guard let palette else { return }
+        icon.contentTintColor = hovering ? palette.textPrimary : palette.textMuted
+        layer?.backgroundColor = hovering ? palette.surfaceHover.cgColor : nil
     }
 }

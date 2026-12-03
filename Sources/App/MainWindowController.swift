@@ -386,18 +386,23 @@ public final class MainWindowController: NSWindowController {
             // Layer-hosting view at the bottom of the stack; AppKit owns the other sublayers.
             spaceTintView.layer = spaceTint
             spaceTintView.wantsLayer = true
-            spaceTint.startPoint = CGPoint(x: 0, y: 1)
-            spaceTint.endPoint = CGPoint(x: 0.9, y: 0.1)
-            spaceTint.locations = [0, 0.45, 1]
+            // An even wash, a touch stronger under the title bar: the chrome reads as one
+            // surface in the space's color rather than a spotlight in one corner.
+            spaceTint.startPoint = CGPoint(x: 0.5, y: 1)
+            spaceTint.endPoint = CGPoint(x: 0.5, y: 0)
+            spaceTint.locations = [0, 0.4, 1]
             rootView.addSubview(spaceTintView, positioned: .below, relativeTo: nil)
             spaceTintView.frame = rootView.bounds
         }
-        let color = NSColor(hex: hex) ?? p.accent
+        // Toned down: saturated swatches over gray chrome turn muddy; a calmer hue sits better.
+        let base = (NSColor(hex: hex) ?? p.accent).usingColorSpace(.sRGB) ?? p.accent
+        let color = NSColor(hue: base.hueComponent, saturation: base.saturationComponent * 0.8,
+                            brightness: base.brightnessComponent, alpha: 1)
         let strong = strength.alpha * (p.isDark ? 1 : 0.8)
         let colors = [
             color.withAlphaComponent(strong).cgColor,
-            color.withAlphaComponent(strong * 0.35).cgColor,
-            color.withAlphaComponent(strong * 0.12).cgColor
+            color.withAlphaComponent(strong * 0.8).cgColor,
+            color.withAlphaComponent(strong * 0.6).cgColor
         ]
         CATransaction.begin()
         if animate {
@@ -570,7 +575,12 @@ public final class MainWindowController: NSWindowController {
         case .finished: detail = "Done"
         default: break
         }
-        if let topic = pane.agentTopic {
+        // Same rule as the sidebar: the logo says which agent, the title says what it's doing.
+        // The agent's name only shows when there's no task yet (or you named the pane).
+        var name = name
+        if pane.agentCLI != .none, pane.customName == nil, let topic = pane.agentTopic {
+            name = topic
+        } else if let topic = pane.agentTopic {
             detail = detail.map { "\($0) · \(topic)" } ?? topic
         }
         var location: [String] = []

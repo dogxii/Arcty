@@ -21,14 +21,21 @@ public final class ArctySettings: ObservableObject {
     public enum TintStrength: String, CaseIterable, Identifiable, Sendable {
         case off, subtle, normal, vivid
         public var id: String { rawValue }
-        var title: String { rawValue.capitalized }
-        /// Opacity of the space color at the top-left of the window (dark appearance).
+        var title: String {
+            switch self {
+            case .off: return "Neutral"
+            case .subtle: return "Soft"
+            case .normal: return "Tinted"
+            case .vivid: return "Vivid"
+            }
+        }
+        /// Opacity of the space color over the window chrome (dark appearance).
         var alpha: CGFloat {
             switch self {
             case .off: return 0
-            case .subtle: return 0.11
-            case .normal: return 0.20
-            case .vivid: return 0.32
+            case .subtle: return 0.07
+            case .normal: return 0.13
+            case .vivid: return 0.21
             }
         }
     }
@@ -92,7 +99,7 @@ public final class ArctySettings: ObservableObject {
 
         newTabLocation = str("newTabLocation").flatMap(NewTabLocation.init) ?? .currentFolder
         confirmClosingBusyPane = bool("confirmClosingBusyPane", true)
-        spaceTint = str("spaceTint").flatMap(TintStrength.init) ?? .normal
+        spaceTint = str("spaceTint").flatMap(TintStrength.init) ?? .subtle
         dimInactiveSplits = bool("dimInactiveSplits", true)
         showPaneHeaders = bool("showPaneHeaders", true)
         nameTabsByTopic = bool("nameTabsByTopic", true)

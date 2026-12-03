@@ -52,9 +52,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         guard AppProfile.name != nil else { return }
         let env = ProcessInfo.processInfo.environment
         let panels = Set((env["ARCTY_DEBUG_SHOW"] ?? "").split(separator: ",").map(String.init))
-        if panels.contains("inspector"), !WorkspaceStore.shared.state.inspectorVisible { controller.toggleInspector() }
+        if panels.contains("files") { WorkspaceStore.shared.requestedInspectorTab = 2 }
+        if panels.contains("inspector") || panels.contains("files"), !WorkspaceStore.shared.state.inspectorVisible { controller.toggleInspector() }
         if panels.contains("composer") { controller.toggleComposer() }
         if panels.contains("rename") { controller.renameActiveTab() }
+        if panels.contains("split") { controller.splitHorizontal() }
         if panels.contains("omnibar") { controller.toggleOmnibar(initialQuery: env["ARCTY_DEBUG_QUERY"] ?? "") }
         if let path = env["ARCTY_DEBUG_MARKS"], !path.isEmpty {
             AgentMark.writeContactSheet(to: URL(fileURLWithPath: path))
