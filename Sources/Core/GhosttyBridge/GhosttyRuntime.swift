@@ -159,13 +159,16 @@ public final class GhosttyRuntime {
     /// Arcty's defaults, loaded before the user's Ghostty config so any of them can be overridden.
     /// Padding lives inside the surface (not as a margin around it) so background colors and
     /// images reach the pane edges.
-    private static let arctyDefaults = """
-    # Written by Arcty on every launch. Override any of these in your own Ghostty config.
-    window-padding-x = 12
-    window-padding-y = 10
-    window-padding-balance = true
-    window-padding-color = extend
-    """
+    private static func arctyDefaults() -> String {
+        let (x, y) = ArctySettings.shared.terminalPadding.xy
+        return """
+        # Written by Arcty (Settings › Terminal). Override any of these in your own Ghostty config.
+        window-padding-x = \(x)
+        window-padding-y = \(y)
+        window-padding-balance = true
+        window-padding-color = extend
+        """
+    }
 
     private static func makeConfig() -> ghostty_config_t? {
         guard let cfg = ghostty_config_new() else { return nil }
@@ -173,8 +176,9 @@ public final class GhosttyRuntime {
             .appendingPathComponent(AppProfile.supportDirectoryName, isDirectory: true)
         let defaults = dir.appendingPathComponent("ghostty-defaults.conf")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        if (try? String(contentsOf: defaults, encoding: .utf8)) != arctyDefaults {
-            try? arctyDefaults.write(to: defaults, atomically: true, encoding: .utf8)
+        let text = arctyDefaults()
+        if (try? String(contentsOf: defaults, encoding: .utf8)) != text {
+            try? text.write(to: defaults, atomically: true, encoding: .utf8)
         }
         defaults.path.withCString { ghostty_config_load_file(cfg, $0) }
         ghostty_config_load_default_files(cfg)

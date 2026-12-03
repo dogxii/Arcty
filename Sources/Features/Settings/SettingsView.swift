@@ -1,0 +1,441 @@
+import AppKit
+import SwiftUI
+
+/// Settings window (⌘,). One window, reused; follows Arcty's light/dark theme.
+@MainActor
+final class SettingsWindowController: NSWindowController, NSWindowDelegate {
+    static let shared = SettingsWindowController()
+
+    private let model = SettingsNavigation()
+
+    private init() {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 720, height: 520),
+            styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: true
+        )
+        window.titlebarAppearsTransparent = true
+        window.toolbarStyle = .unified
+        window.isReleasedWhenClosed = false
+        window.setFrameAutosaveName("ArctySettings")
+        window.title = "Settings"
+        super.init(window: window)
+        window.contentViewController = NSHostingController(rootView: SettingsView(nav: model))
+        window.delegate = self
+        window.center()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func show(_ section: SettingsSection? = nil) {
+        if let section { model.section = section }
+        window?.appearance = NSAppearance(named: ThemeEngine.shared.palette.isDark ? .darkAqua : .aqua)
+        // Rescan on open: the user may have just installed an agent.
+        AgentLauncher.shared.refresh()
+        showWindow(nil)
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+}
+
+enum SettingsSection: String, CaseIterable, Identifiable {
+    case general, appearance, agents, notifications, terminal, advanced, about
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .general: return "General"
+        case .appearance: return "Appearance"
+        case .agents: return "Agents"
+        case .notifications: return "Notifications"
+        case .terminal: return "Terminal"
+        case .advanced: return "Advanced"
+        case .about: return "About Arcty"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .general: return "gearshape.fill"
+        case .appearance: return "paintpalette.fill"
+        case .agents: return "sparkles"
+        case .notifications: return "bell.badge.fill"
+        case .terminal: return "terminal.fill"
+        case .advanced: return "slider.horizontal.3"
+        case .about: return "info.circle.fill"
+        }
+    }
+
+    var tile: Color {
+        switch self {
+        case .general: return Color(nsColor: .systemGray)
+        case .appearance: return Color(nsColor: .systemPurple)
+        case .agents: return Color(red: 0.85, green: 0.47, blue: 0.34) // Claude orange
+        case .notifications: return Color(nsColor: .systemRed)
+        case .terminal: return Color(white: 0.18)
+        case .advanced: return Color(nsColor: .systemBlue)
+        case .about: return Color(nsColor: .systemTeal)
+        }
+    }
+}
+
+@MainActor
+final class SettingsNavigation: ObservableObject {
+    @Published var section: SettingsSection = .general
+}
+
+struct SettingsView: View {
+    @ObservedObject var nav: SettingsNavigation
+    @ObservedObject private var settings = ArctySettings.shared
+
+    var body: some View {
+        NavigationSplitView {
+            List(SettingsSection.allCases, selection: Binding(
+                get: { nav.section },
+                set: { if let s = $0 { nav.section = s } }
+            )) { section in
+                Label {
+                    Text(section.title)
+                } icon: {
+                    SectionTile(section: section)
+                }
+                .tag(section)
+            }
+            .listStyle(.sidebar)
+            .navigationSplitViewColumnWidth(196)
+            .toolbar(removing: .sidebarToggle)
+        } detail: {
+            detail
+                .navigationTitle(nav.section.title)
+                .frame(minWidth: 480, minHeight: 420)
+        }
+        .frame(width: 720, height: 520)
+    }
+
+    @ViewBuilder
+    private var detail: some View {
+        switch nav.section {
+        case .general: GeneralPane(settings: settings)
+        case .appearance: AppearancePane(settings: settings)
+        case .agents: AgentsPane(settings: settings)
+        case .notifications: NotificationsPane(settings: settings)
+        case .terminal: TerminalPane(settings: settings)
+        case .advanced: AdvancedPane(settings: settings)
+        case .about: AboutPane()
+        }
+    }
+}
+
+private struct SectionTile: View {
+    let section: SettingsSection
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 5, style: .continuous)
+            .fill(section.tile.gradient)
+            .frame(width: 20, height: 20)
+            .overlay(
+                Image(systemName: section.symbol)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white)
+            )
+    }
+}
+
+// MARK: - Panes
+
+private struct GeneralPane: View {
+    @ObservedObject var settings: ArctySettings
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("New tabs open in", selection: $settings.newTabLocation) {
+                    ForEach(ArctySettings.NewTabLocation.allCases) { Text($0.title).tag($0) }
+                }
+            } footer: {
+                Footnote("Applies to ⌘T and to new agent tabs. Spaces without a folder fall back to your home folder.")
+            }
+            Section {
+                Toggle("Ask before closing a split that is still running something", isOn: $settings.confirmClosingBusyPane)
+            } footer: {
+                Footnote("Closing a whole tab never asks: ⇧⌘T brings it back with its processes still running.")
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+private struct AppearancePane: View {
+    @ObservedObject var settings: ArctySettings
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Space color tint", selection: $settings.spaceTint) {
+                    ForEach(ArctySettings.TintStrength.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+            } footer: {
+                Footnote("Washes the window in the active space's color, so you can tell spaces apart at a glance. Right-click a space to change its color.")
+            }
+            Section("Splits") {
+                Toggle("Dim unfocused splits", isOn: $settings.dimInactiveSplits)
+                Toggle("Show a title bar on each split", isOn: $settings.showPaneHeaders)
+            }
+            Section {
+                Toggle("Name agent tabs after their task", isOn: $settings.nameTabsByTopic)
+            } footer: {
+                Footnote("A tab running Claude Code shows “Fix login bug” instead of the folder name. Tabs you renamed keep your name.")
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+private struct AgentsPane: View {
+    @ObservedObject var settings: ArctySettings
+    @ObservedObject private var launcher = AgentLauncher.shared
+    @ObservedObject private var theme = ThemeEngine.shared
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(AgentCLI.launchable, id: \.self) { agent in
+                    AgentRow(agent: agent, installed: launcher.installed.contains(agent), shown: binding(for: agent))
+                }
+            } header: {
+                HStack {
+                    Text("Show in the New Tab launcher")
+                    Spacer()
+                    if launcher.isRefreshing {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Button("Rescan") { launcher.refresh() }
+                            .buttonStyle(.link)
+                            .font(.system(size: 11))
+                    }
+                }
+            } footer: {
+                Footnote("Arcty finds agents on your shell's PATH. Any of them is tracked — status, “needs you” and notifications — whether you start it from the launcher or type it yourself.")
+            }
+            Section {
+                LabeledContent {
+                    Button("Open Folder") { openIconsFolder() }
+                } label: {
+                    Text("Custom agent icons")
+                    Text("Drop claude.png (or .svg, .pdf) in this folder and restart Arcty.")
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func binding(for agent: AgentCLI) -> Binding<Bool> {
+        Binding(
+            get: { !settings.hiddenAgents.contains(agent.rawValue) },
+            set: { show in
+                if show { settings.hiddenAgents.remove(agent.rawValue) } else { settings.hiddenAgents.insert(agent.rawValue) }
+            }
+        )
+    }
+
+    private func openIconsFolder() {
+        let dir = AgentMark.customIconsDirectory
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(dir)
+    }
+}
+
+private struct AgentRow: View {
+    let agent: AgentCLI
+    let installed: Bool
+    @Binding var shown: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            AgentGlyph(agent: agent, size: 26)
+                .saturation(installed ? 1 : 0)
+                .opacity(installed ? 1 : 0.55)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(agent.displayName)
+                Text(installed ? (agent.executable ?? "") : "Not installed")
+                    .font(.system(size: 11, design: installed ? .monospaced : .default))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            if installed {
+                Toggle("", isOn: $shown)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+            }
+        }
+        .padding(.vertical, 1)
+    }
+}
+
+private struct NotificationsPane: View {
+    @ObservedObject var settings: ArctySettings
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("When an agent needs your input", isOn: $settings.notifyWhenWaiting)
+                Toggle("When an agent finishes", isOn: $settings.notifyWhenFinished)
+                LabeledContent("Only after turns longer than") {
+                    HStack(spacing: 6) {
+                        Text("\(settings.finishedMinimumSeconds) s").monospacedDigit()
+                        Stepper("", value: $settings.finishedMinimumSeconds, in: 1...120).labelsHidden()
+                    }
+                }
+                .disabled(!settings.notifyWhenFinished)
+            } header: {
+                Text("Banners")
+            } footer: {
+                Footnote("Only for panes you can't see. The sidebar and title bar still mark them either way.")
+            }
+            Section {
+                Toggle("Play a sound", isOn: $settings.notificationSound)
+                Toggle("Show a count on the Dock icon", isOn: $settings.dockBadge)
+            }
+            Section {
+                LabeledContent("Banner style, Focus, Lock Screen") {
+                    Button("System Settings…") {
+                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!)
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+private struct TerminalPane: View {
+    @ObservedObject var settings: ArctySettings
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Padding", selection: $settings.terminalPadding) {
+                    ForEach(ArctySettings.Padding.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+            } footer: {
+                Footnote("Space between the text and the edge of each pane. A window-padding line in your Ghostty config wins over this.")
+            }
+            Section {
+                LabeledContent {
+                    HStack(spacing: 8) {
+                        Button("Reload") { GhosttyRuntime.shared.reloadConfig() }
+                        Button("Open Config…") { GhosttyRuntime.shared.openConfigFile() }
+                    }
+                } label: {
+                    Text("Ghostty config")
+                    Text("Fonts, colors, cursor and key bindings come from your Ghostty config, shared with Ghostty.app.")
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+private struct AdvancedPane: View {
+    @ObservedObject var settings: ArctySettings
+    @State private var confirmReset = false
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Put background tabs to sleep after", selection: $settings.sleepBackgroundTabsMinutes) {
+                    Text("1 minute").tag(1)
+                    Text("5 minutes").tag(5)
+                    Text("15 minutes").tag(15)
+                    Text("1 hour").tag(60)
+                    Divider()
+                    Text("Never").tag(0)
+                }
+            } footer: {
+                Footnote("A sleeping tab frees its GPU memory; its shell and agent keep running and it wakes instantly.")
+            }
+            Section {
+                Picker("Keep closed tabs restorable for", selection: $settings.keepClosedTabsMinutes) {
+                    Text("5 minutes").tag(5)
+                    Text("30 minutes").tag(30)
+                    Text("2 hours").tag(120)
+                    Text("1 day").tag(1440)
+                }
+            } footer: {
+                Footnote("⇧⌘T reopens a closed tab with its processes still alive until then.")
+            }
+            Section {
+                LabeledContent("Restore every setting to its default") {
+                    Button("Reset…") { confirmReset = true }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .confirmationDialog("Reset all settings?", isPresented: $confirmReset) {
+            Button("Reset", role: .destructive) { settings.resetToDefaults() }
+        } message: {
+            Text("Your spaces, tabs and Ghostty config are not affected.")
+        }
+    }
+}
+
+private struct AboutPane: View {
+    private var version: String {
+        let info = Bundle.main.infoDictionary
+        let short = info?["CFBundleShortVersionString"] as? String ?? "dev"
+        let build = info?["CFBundleVersion"] as? String
+        return build.map { "Version \(short) (\($0))" } ?? "Version \(short)"
+    }
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Spacer()
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .frame(width: 96, height: 96)
+                .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+            VStack(spacing: 4) {
+                Text("Arcty").font(.system(size: 22, weight: .semibold))
+                Text(version).font(.system(size: 12)).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+            Text("A terminal for living with coding agents.")
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                ForEach([AgentCLI.claude, .codex, .gemini, .opencode, .agy], id: \.self) { AgentGlyph(agent: $0, size: 22) }
+            }
+            .padding(.top, 2)
+            HStack(spacing: 16) {
+                Link("GitHub", destination: URL(string: "https://github.com/dogxii/Arcty")!)
+                Link("Report an Issue", destination: URL(string: "https://github.com/dogxii/Arcty/issues")!)
+            }
+            .font(.system(size: 12))
+            Spacer()
+            Text("Built on libghostty and zmx. Agent logos from lobe-icons (MIT); trademarks belong to their owners.")
+                .font(.system(size: 10.5))
+                .foregroundStyle(.tertiary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 40)
+                .padding(.bottom, 18)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private struct Footnote: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}

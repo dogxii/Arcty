@@ -40,7 +40,7 @@ public final class MainWindowController: NSWindowController {
     /// Arc-style wash of the active space's color behind the chrome.
     private let spaceTint = CAGradientLayer()
     private let spaceTintView = NSView()
-    private var lastSpaceTintHex: String?
+    private var lastSpaceTintKey: String?
     private let splitContainer = SplitContainerView()
     private var composerHost: NSHostingView<PromptComposerView>?
     private let rightDivider = HairlineDividerView(splitID: "inspector", axis: .horizontal)
@@ -294,6 +294,21 @@ public final class MainWindowController: NSWindowController {
                 self?.applyTheme()
             }
             .store(in: &cancellables)
+
+        // objectWillChange fires before the value is stored: apply on the next turn.
+        ArctySettings.shared.objectWillChange
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.applySettings()
+            }
+            .store(in: &cancellables)
+
+        ArctySettings.shared.$terminalPadding
+            .dropFirst()
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { _ in GhosttyRuntime.shared.reloadConfig() }
+            .store(in: &cancellables)
     }
 
     private func applyTheme() {
@@ -301,7 +316,7 @@ public final class MainWindowController: NSWindowController {
         window?.appearance = NSAppearance(named: p.isDark ? .darkAqua : .aqua)
         window?.backgroundColor = p.surfaceTopbar
         rootView.layer?.backgroundColor = p.surfaceBase.cgColor
-        lastSpaceTintHex = nil
+        lastSpaceTintKey = nil
         updateSpaceTint()
         centerContainer.layer?.backgroundColor = p.terminalBg.cgColor
         centerContainer.layer?.borderColor = (p.isDark ? NSColor.white.withAlphaComponent(0.07) : NSColor.black.withAlphaComponent(0.06)).cgColor
@@ -351,9 +366,11 @@ public final class MainWindowController: NSWindowController {
     private func updateSpaceTint() {
         let p = theme.palette
         let hex = store.state.spaces.first(where: { $0.id == store.state.activeSpaceID })?.accentHex ?? "#2B8FFF"
-        guard hex != lastSpaceTintHex else { return }
-        let animate = lastSpaceTintHex != nil
-        lastSpaceTintHex = hex
+        let strength = ArctySettings.shared.spaceTint
+        let key = "\(hex)|\(strength.rawValue)|\(p.isDark)"
+        guard key != lastSpaceTintKey else { return }
+        let animate = lastSpaceTintKey != nil
+        lastSpaceTintKey = key
         if spaceTintView.superview == nil {
             // Layer-hosting view at the bottom of the stack; AppKit owns the other sublayers.
             spaceTintView.layer = spaceTint
@@ -365,7 +382,7 @@ public final class MainWindowController: NSWindowController {
             spaceTintView.frame = rootView.bounds
         }
         let color = NSColor(hex: hex) ?? p.accent
-        let strong = p.isDark ? 0.20 : 0.16
+        let strong = strength.alpha * (p.isDark ? 1 : 0.8)
         let colors = [
             color.withAlphaComponent(strong).cgColor,
             color.withAlphaComponent(strong * 0.35).cgColor,
@@ -505,6 +522,10 @@ public final class MainWindowController: NSWindowController {
 
     private func updatePaneHeaders() {
         guard let tab = store.activeTab else { return }
+        guard ArctySettings.shared.showPaneHeaders else {
+            splitContainer.updateHeaders([:])
+            return
+        }
         let names = store.paneNames(in: tab)
         // Folder / branch shared by the tab are already in the title bar; a header only names
         // them when its pane is somewhere else (first pane = baseline, so focus moves don't
@@ -555,7 +576,9 @@ public final class MainWindowController: NSWindowController {
 
     /// Dock badge = number of panes that need the user (waiting for input or finished unseen).
     private func updateDockBadge() {
-        let count = store.state.panes.values.filter { $0.activity == .waiting || $0.activity == .finished }.count
+        let count = ArctySettings.shared.dockBadge
+            ? store.state.panes.values.filter { $0.activity == .waiting || $0.activity == .finished }.count
+            : 0
         let label = count > 0 ? "\(count)" : nil
         if NSApp.dockTile.badgeLabel != label {
             NSApp.dockTile.badgeLabel = label
@@ -646,7 +669,19 @@ public final class MainWindowController: NSWindowController {
     // MARK: - User Actions & Shortcuts
 
     @objc public func newTab(_ sender: Any? = nil) {
-        _ = store.createTab()
+        _ = store.createTab(cwd: store.preferredNewTabDirectory())
+    }
+
+    @objc public func showSettings(_ sender: Any? = nil) {
+        SettingsWindowController.shared.show()
+    }
+
+    /// Re-applies everything a Settings change can affect (all cheap and idempotent).
+    private func applySettings() {
+        updateSpaceTint()
+        splitContainer.updateFocusStyles()
+        updatePaneHeaders()
+        updateDockBadge()
     }
 
     /// New tab already running `agent` (falls back to a shell when the agent exits).
@@ -659,7 +694,8 @@ public final class MainWindowController: NSWindowController {
     @objc public func closeActiveTab(_ sender: Any? = nil) {
         guard let tab = store.activeTab else { return }
         let isSplitClose = tab.rootNode.allLeafIDs.count > 1
-        if isSplitClose, let pane = store.focusedTerminalPane(), let window, let busy = pane.busyDescription {
+        if isSplitClose, ArctySettings.shared.confirmClosingBusyPane,
+           let pane = store.focusedTerminalPane(), let window, let busy = pane.busyDescription {
             let alert = NSAlert()
             alert.alertStyle = .warning
             alert.messageText = "Close this pane?"
@@ -928,6 +964,7 @@ public final class MainWindowController: NSWindowController {
         case .biggerText: increaseFontSize()
         case .smallerText: decreaseFontSize()
         case .resetText: resetFontSize()
+        case .settings: showSettings()
         case .openConfig: openGhosttyConfig()
         case .reloadConfig: reloadGhosttyConfig()
         }

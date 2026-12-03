@@ -100,6 +100,8 @@ public final class AgentProcessMonitor {
             agentNotifiedAt[paneID] = Date()
             WorkspaceStore.shared.updateRuntime(paneID: paneID) { $0.needsAttention = true }
         }
+        // Agents mostly use these to ask for input (permission prompts), so they follow that switch.
+        guard ArctySettings.shared.notifyWhenWaiting else { return }
         Self.post(identifier: paneID.map { "pane-\($0)" } ?? UUID().uuidString, title: title, body: body, paneID: paneID,
                   agent: paneID.flatMap { WorkspaceStore.shared.state.panes[$0]?.agentCLI } ?? .none)
     }
@@ -220,6 +222,7 @@ public final class AgentProcessMonitor {
         guard new != old else { return }
 
         let seen = isSeen(paneID)
+        let settings = ArctySettings.shared
         var notify: (title: String, body: String)?
         let name = pane.customName ?? pane.agentCLI.displayName
         let context = pane.agentTopic ?? WorkspaceStore.folderLabel(for: pane.cwd)
@@ -232,7 +235,7 @@ public final class AgentProcessMonitor {
         case .idle:
             let ranFor = workingSince[paneID].map { Date().timeIntervalSince($0) } ?? 0
             // Ignore blips (e.g. a slash command); only real turns count as "finished".
-            if old == .running, ranFor >= 3, !seen, pane.agentCLI != .none {
+            if old == .running, ranFor >= Double(settings.finishedMinimumSeconds), !seen, pane.agentCLI != .none {
                 notify = ("\(name) finished", context)
             }
         }
@@ -247,7 +250,9 @@ public final class AgentProcessMonitor {
             }
         }
 
-        if let notify, !recentlyNotifiedByAgent(paneID) {
+        // The badge (sidebar, dock, top bar) still marks the pane; the switch only silences the banner.
+        let banner = new == .idle ? settings.notifyWhenFinished : settings.notifyWhenWaiting
+        if let notify, banner, !recentlyNotifiedByAgent(paneID) {
             Self.post(identifier: "pane-\(paneID)", title: notify.title, body: notify.body, paneID: paneID, agent: pane.agentCLI)
         }
     }
@@ -273,7 +278,7 @@ public final class AgentProcessMonitor {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
-        content.sound = .default
+        content.sound = ArctySettings.shared.notificationSound ? .default : nil
         // The agent's avatar as the thumbnail, so the banner says who is calling at a glance.
         if agent != .none, let src = AgentMark.pngURL(agent) {
             let copy = FileManager.default.temporaryDirectory.appendingPathComponent("arcty-\(UUID().uuidString).png")

@@ -318,7 +318,7 @@ final class PaneChromeView: NSView {
         layer?.borderWidth = 0
         // Fade unfocused splits toward the background so the active one stands out
         // (like Ghostty's unfocused-split-opacity).
-        dimView.isHidden = focused || !inSplit
+        dimView.isHidden = focused || !inSplit || !ArctySettings.shared.dimInactiveSplits
         dimView.layer?.backgroundColor = palette.terminalBg.withAlphaComponent(palette.isDark ? 0.32 : 0.28).cgColor
         header?.setFocused(focused, palette: palette)
     }

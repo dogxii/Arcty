@@ -66,6 +66,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             guard let agent = AgentCLI(rawValue: String(name)) else { continue }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 + Double(i)) { controller.newAgentTab(agent) }
         }
+        if let section = panels.lazy.compactMap({ $0.hasPrefix("settings") ? $0 : nil }).first {
+            // "settings" or "settings:agents"
+            let name = section.split(separator: ":").dropFirst().first.map(String.init)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                SettingsWindowController.shared.show(name.flatMap(SettingsSection.init(rawValue:)))
+            }
+            // "settings:tour" steps through every section, 3 s each, for screenshots.
+            if name == "tour" {
+                for (i, s) in SettingsSection.allCases.enumerated() {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 + 3.0 * Double(i)) {
+                        SettingsWindowController.shared.show(s)
+                    }
+                }
+            }
+        }
+        if let spec = env["ARCTY_DEBUG_SETTINGS"], !spec.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { ArctySettings.shared.applyDebugOverrides(spec) }
+        }
         if panels.contains("jump") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 14) { controller.jumpToAttention() }
         }
@@ -169,7 +187,9 @@ enum MainMenuBuilder {
         _ = submenu("Arcty", [
             item("About Arcty", #selector(AppDelegate.showAbout(_:)), target: NSApp.delegate),
             .separator(),
-            item("Open Ghostty Config…", #selector(MWC.openGhosttyConfig(_:)), ",", target: c),
+            item("Settings…", #selector(MWC.showSettings(_:)), ",", target: c),
+            .separator(),
+            item("Open Ghostty Config…", #selector(MWC.openGhosttyConfig(_:)), target: c),
             item("Reload Ghostty Config", #selector(MWC.reloadGhosttyConfig(_:)), ",", [.command, .shift], target: c),
             .separator(),
             item("Hide Arcty", #selector(NSApplication.hide(_:)), "h", target: NSApp),

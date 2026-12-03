@@ -346,7 +346,8 @@ public final class WorkspaceStore: ObservableObject {
     @Published public var requestedInspectorTab: Int = 0 // 0 = diff, 1 = preview, 2 = artifacts
 
     private let stateURL: URL
-    private let trashTTLSeconds: TimeInterval = 30 * 60 // 30 minutes delayed zmx GC
+    /// How long a closed tab's sessions stay alive for Reopen Closed Tab (Settings › Advanced).
+    private var trashTTLSeconds: TimeInterval { TimeInterval(ArctySettings.shared.keepClosedTabsMinutes * 60) }
     private var pendingSave: DispatchWorkItem?
 
     private init() {
@@ -445,6 +446,15 @@ public final class WorkspaceStore: ObservableObject {
         if path == home { return "~" }
         let folder = URL(fileURLWithPath: path).lastPathComponent
         return folder.isEmpty ? path : folder
+    }
+
+    /// Where a new tab opens (Settings › General). nil = the space's folder, else home.
+    public func preferredNewTabDirectory() -> String? {
+        switch ArctySettings.shared.newTabLocation {
+        case .currentFolder: return focusedTerminalPane()?.cwd
+        case .spaceFolder: return nil
+        case .home: return FileManager.default.homeDirectoryForCurrentUser.path
+        }
     }
 
     @discardableResult
@@ -652,7 +662,7 @@ public final class WorkspaceStore: ObservableObject {
     @discardableResult
     public func createAgentTab(_ agent: AgentCLI, cwd: String? = nil, command: String? = nil) -> WorkspaceTab? {
         guard let exe = agent.executable else { return nil }
-        let tab = createTab(cwd: cwd ?? focusedTerminalPane()?.cwd, title: agent.displayName)
+        let tab = createTab(cwd: cwd ?? preferredNewTabDirectory(), title: agent.displayName)
         if let paneID = tab.rootNode.allTerminalPaneIDs.first {
             let text = (command ?? exe) + "\r"
             if ZmxSessionManager.shared.executablePath != nil {

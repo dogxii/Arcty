@@ -4,7 +4,7 @@ import SwiftUI
 public enum OmnibarCommand: String, CaseIterable, Identifiable, Sendable {
     case newTab, newSpace, newWorktree, splitRight, splitDown, closePane, reopenClosedTab, renameTab, renamePane, jumpToAttention
     case saveBlueprint, toggleSidebar, toggleInspector, toggleComposer
-    case biggerText, smallerText, resetText, openConfig, reloadConfig
+    case settings, biggerText, smallerText, resetText, openConfig, reloadConfig
 
     public var id: String { rawValue }
 
@@ -24,6 +24,7 @@ public enum OmnibarCommand: String, CaseIterable, Identifiable, Sendable {
         case .toggleSidebar: return "Toggle Sidebar"
         case .toggleInspector: return "Toggle Review Inspector"
         case .toggleComposer: return "Prompt Composer"
+        case .settings: return "Settings…"
         case .biggerText: return "Bigger Text"
         case .smallerText: return "Smaller Text"
         case .resetText: return "Actual Text Size"
@@ -48,10 +49,11 @@ public enum OmnibarCommand: String, CaseIterable, Identifiable, Sendable {
         case .toggleSidebar: return "sidebar.left"
         case .toggleInspector: return "sidebar.right"
         case .toggleComposer: return "text.bubble"
+        case .settings: return "gearshape"
         case .biggerText: return "textformat.size.larger"
         case .smallerText: return "textformat.size.smaller"
         case .resetText: return "textformat.size"
-        case .openConfig: return "gearshape"
+        case .openConfig: return "doc.text"
         case .reloadConfig: return "arrow.clockwise"
         }
     }
@@ -73,7 +75,8 @@ public enum OmnibarCommand: String, CaseIterable, Identifiable, Sendable {
         case .biggerText: return "⌘="
         case .smallerText: return "⌘-"
         case .resetText: return "⌘0"
-        case .openConfig: return "⌘,"
+        case .settings: return "⌘,"
+        case .openConfig: return nil
         case .reloadConfig: return "⇧⌘,"
         case .newWorktree: return "⌥⌘N"
         case .saveBlueprint: return nil
@@ -96,7 +99,8 @@ public enum OmnibarCommand: String, CaseIterable, Identifiable, Sendable {
         case .toggleInspector: return "diff review git preview changes"
         case .toggleComposer: return "prompt multiline input"
         case .biggerText, .smallerText, .resetText: return "font zoom"
-        case .openConfig, .reloadConfig: return "settings preferences theme ghostty"
+        case .settings: return "preferences options configure notifications agents padding tint"
+        case .openConfig, .reloadConfig: return "settings preferences theme font ghostty"
         case .toggleSidebar: return "tabs"
         }
     }
@@ -218,7 +222,7 @@ public struct OmnibarView: View {
         }
 
         if !trimmed.isEmpty {
-            for agent in launcher.installed {
+            for agent in launcher.offered {
                 if let score = FuzzyMatch.score(query: trimmed, in: "New \(agent.displayName) Tab", extra: "\(agent.executable ?? "") agent start launch") {
                     scored.append((.launchAgent(agent), score + 250))
                 }
@@ -345,9 +349,9 @@ public struct OmnibarView: View {
             .padding(.bottom, 10)
 
             // Empty palette: start an agent in one click.
-            if query.isEmpty, !launcher.installed.isEmpty {
+            if query.isEmpty, !launcher.offered.isEmpty {
                 HStack(spacing: 6) {
-                    ForEach(launcher.installed.prefix(6), id: \.self) { agent in
+                    ForEach(launcher.offered.prefix(6), id: \.self) { agent in
                         AgentChip(agent: agent, palette: p) {
                             onDismiss()
                             store.createAgentTab(agent)

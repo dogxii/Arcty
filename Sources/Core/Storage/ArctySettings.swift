@@ -1,0 +1,172 @@
+import Foundation
+
+/// User preferences (Settings window, ⌘,). Stored in UserDefaults; a non-default profile
+/// (`ARCTY_PROFILE=dev`) keeps its own suite so testing never touches everyday settings.
+@MainActor
+public final class ArctySettings: ObservableObject {
+    public static let shared = ArctySettings()
+
+    public enum NewTabLocation: String, CaseIterable, Identifiable, Sendable {
+        case currentFolder, spaceFolder, home
+        public var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .currentFolder: return "Current pane's folder"
+            case .spaceFolder: return "Space folder"
+            case .home: return "Home folder"
+            }
+        }
+    }
+
+    public enum TintStrength: String, CaseIterable, Identifiable, Sendable {
+        case off, subtle, normal, vivid
+        public var id: String { rawValue }
+        var title: String { rawValue.capitalized }
+        /// Opacity of the space color at the top-left of the window (dark appearance).
+        var alpha: CGFloat {
+            switch self {
+            case .off: return 0
+            case .subtle: return 0.11
+            case .normal: return 0.20
+            case .vivid: return 0.32
+            }
+        }
+    }
+
+    public enum Padding: String, CaseIterable, Identifiable, Sendable {
+        case compact, comfortable, roomy
+        public var id: String { rawValue }
+        var title: String { rawValue.capitalized }
+        var xy: (Int, Int) {
+            switch self {
+            case .compact: return (6, 4)
+            case .comfortable: return (12, 10)
+            case .roomy: return (20, 16)
+            }
+        }
+    }
+
+    // General
+    @Published public var newTabLocation: NewTabLocation { didSet { set(newTabLocation.rawValue, "newTabLocation") } }
+    @Published public var confirmClosingBusyPane: Bool { didSet { set(confirmClosingBusyPane, "confirmClosingBusyPane") } }
+
+    // Appearance
+    @Published public var spaceTint: TintStrength { didSet { set(spaceTint.rawValue, "spaceTint") } }
+    @Published public var dimInactiveSplits: Bool { didSet { set(dimInactiveSplits, "dimInactiveSplits") } }
+    @Published public var showPaneHeaders: Bool { didSet { set(showPaneHeaders, "showPaneHeaders") } }
+    @Published public var nameTabsByTopic: Bool { didSet { set(nameTabsByTopic, "nameTabsByTopic") } }
+
+    // Agents
+    /// Agents left out of the launcher (sidebar "New Tab" and Omnibar), by raw value.
+    @Published public var hiddenAgents: Set<String> { didSet { set(Array(hiddenAgents).sorted(), "hiddenAgents") } }
+
+    // Notifications
+    @Published public var notifyWhenWaiting: Bool { didSet { set(notifyWhenWaiting, "notifyWhenWaiting") } }
+    @Published public var notifyWhenFinished: Bool { didSet { set(notifyWhenFinished, "notifyWhenFinished") } }
+    /// A turn shorter than this doesn't count as "finished" (slash commands, quick answers).
+    @Published public var finishedMinimumSeconds: Int { didSet { set(finishedMinimumSeconds, "finishedMinimumSeconds") } }
+    @Published public var notificationSound: Bool { didSet { set(notificationSound, "notificationSound") } }
+    @Published public var dockBadge: Bool { didSet { set(dockBadge, "dockBadge") } }
+
+    // Terminal
+    @Published public var terminalPadding: Padding { didSet { set(terminalPadding.rawValue, "terminalPadding") } }
+
+    // Advanced
+    /// Background tabs release their GPU surface after this many minutes (0 = never).
+    @Published public var sleepBackgroundTabsMinutes: Int { didSet { set(sleepBackgroundTabsMinutes, "sleepBackgroundTabsMinutes") } }
+    /// Closed tabs keep their sessions alive this long for ⇧⌘T.
+    @Published public var keepClosedTabsMinutes: Int { didSet { set(keepClosedTabsMinutes, "keepClosedTabsMinutes") } }
+
+    private let defaults: UserDefaults
+
+    private init() {
+        let d = AppProfile.name.flatMap { UserDefaults(suiteName: "dev.arcty.terminal.\($0)") } ?? .standard
+        defaults = d
+        func bool(_ k: String, _ fallback: Bool) -> Bool { d.object(forKey: "settings." + k) as? Bool ?? fallback }
+        func int(_ k: String, _ fallback: Int) -> Int { d.object(forKey: "settings." + k) as? Int ?? fallback }
+        func str(_ k: String) -> String? { d.string(forKey: "settings." + k) }
+
+        newTabLocation = str("newTabLocation").flatMap(NewTabLocation.init) ?? .currentFolder
+        confirmClosingBusyPane = bool("confirmClosingBusyPane", true)
+        spaceTint = str("spaceTint").flatMap(TintStrength.init) ?? .normal
+        dimInactiveSplits = bool("dimInactiveSplits", true)
+        showPaneHeaders = bool("showPaneHeaders", true)
+        nameTabsByTopic = bool("nameTabsByTopic", true)
+        hiddenAgents = Set(d.stringArray(forKey: "settings.hiddenAgents") ?? [])
+        notifyWhenWaiting = bool("notifyWhenWaiting", true)
+        notifyWhenFinished = bool("notifyWhenFinished", true)
+        finishedMinimumSeconds = int("finishedMinimumSeconds", 3)
+        notificationSound = bool("notificationSound", true)
+        dockBadge = bool("dockBadge", true)
+        terminalPadding = str("terminalPadding").flatMap(Padding.init) ?? .comfortable
+        sleepBackgroundTabsMinutes = int("sleepBackgroundTabsMinutes", 5)
+        keepClosedTabsMinutes = int("keepClosedTabsMinutes", 30)
+    }
+
+    private func set(_ value: Any, _ key: String) {
+        defaults.set(value, forKey: "settings." + key)
+    }
+
+    public func resetToDefaults() {
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("settings.") {
+            defaults.removeObject(forKey: key)
+        }
+        let fresh = ArctySettings(defaults: defaults)
+        newTabLocation = fresh.newTabLocation
+        confirmClosingBusyPane = fresh.confirmClosingBusyPane
+        spaceTint = fresh.spaceTint
+        dimInactiveSplits = fresh.dimInactiveSplits
+        showPaneHeaders = fresh.showPaneHeaders
+        nameTabsByTopic = fresh.nameTabsByTopic
+        hiddenAgents = fresh.hiddenAgents
+        notifyWhenWaiting = fresh.notifyWhenWaiting
+        notifyWhenFinished = fresh.notifyWhenFinished
+        finishedMinimumSeconds = fresh.finishedMinimumSeconds
+        notificationSound = fresh.notificationSound
+        dockBadge = fresh.dockBadge
+        terminalPadding = fresh.terminalPadding
+        sleepBackgroundTabsMinutes = fresh.sleepBackgroundTabsMinutes
+        keepClosedTabsMinutes = fresh.keepClosedTabsMinutes
+    }
+
+    /// Dev profile only: `ARCTY_DEBUG_SETTINGS="spaceTint=vivid,terminalPadding=roomy,dimInactiveSplits=false"`
+    /// sets values through the same path as the Settings window, to test live application.
+    func applyDebugOverrides(_ spec: String) {
+        for pair in spec.split(separator: ",") {
+            let kv = pair.split(separator: "=", maxSplits: 1).map(String.init)
+            guard kv.count == 2 else { continue }
+            let (k, v) = (kv[0], kv[1])
+            switch k {
+            case "newTabLocation": if let x = NewTabLocation(rawValue: v) { newTabLocation = x }
+            case "spaceTint": if let x = TintStrength(rawValue: v) { spaceTint = x }
+            case "terminalPadding": if let x = Padding(rawValue: v) { terminalPadding = x }
+            case "dimInactiveSplits": dimInactiveSplits = v == "true"
+            case "showPaneHeaders": showPaneHeaders = v == "true"
+            case "nameTabsByTopic": nameTabsByTopic = v == "true"
+            case "dockBadge": dockBadge = v == "true"
+            case "hiddenAgents": hiddenAgents = Set(v.split(separator: "+").map(String.init))
+            default: break
+            }
+        }
+    }
+
+    /// Defaults-only instance used by `resetToDefaults`.
+    private init(defaults: UserDefaults) {
+        self.defaults = defaults
+        newTabLocation = .currentFolder
+        confirmClosingBusyPane = true
+        spaceTint = .normal
+        dimInactiveSplits = true
+        showPaneHeaders = true
+        nameTabsByTopic = true
+        hiddenAgents = []
+        notifyWhenWaiting = true
+        notifyWhenFinished = true
+        finishedMinimumSeconds = 3
+        notificationSound = true
+        dockBadge = true
+        terminalPadding = .comfortable
+        sleepBackgroundTabsMinutes = 5
+        keepClosedTabsMinutes = 30
+    }
+}

@@ -13,7 +13,8 @@ public final class TabSleepingController {
     private var surfaces: [String: TerminalSurfaceView] = [:]
     private var lastVisibleAt: [String: Date] = [:]
     private var sweepTimer: Timer?
-    private let sleepAfterSeconds: TimeInterval = 5 * 60
+    /// 0 = never sleep (Settings › Advanced).
+    private var sleepAfterSeconds: TimeInterval { TimeInterval(ArctySettings.shared.sleepBackgroundTabsMinutes * 60) }
 
     private init() {}
 
@@ -83,7 +84,7 @@ public final class TabSleepingController {
         for (paneID, view) in surfaces {
             guard !activeIDs.contains(paneID) else { continue }
             let lastSeen = lastVisibleAt[paneID] ?? .distantPast
-            if now.timeIntervalSince(lastSeen) > sleepAfterSeconds && !view.isSleeping {
+            if sleepAfterSeconds > 0, now.timeIntervalSince(lastSeen) > sleepAfterSeconds, !view.isSleeping {
                 view.removeFromSuperview()
                 view.sleepSurface()
                 surfaces.removeValue(forKey: paneID)

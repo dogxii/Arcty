@@ -204,7 +204,7 @@ public struct SidebarView: View {
     }
 
     private func newTabRow(palette p: ThemeEngine.Palette) -> some View {
-        NewTabRow(palette: p, agents: launcher.installed, action: onNewTab, launch: onNewAgentTab)
+        NewTabRow(palette: p, agents: launcher.offered, action: onNewTab, launch: onNewAgentTab)
     }
 
     /// Group label in sentence case (PawKit: no tracked caps, no dividers). Optional disclosure
@@ -619,6 +619,7 @@ private struct SidebarTabRow: View {
     var onSaveBlueprint: () -> Void
 
     @State private var isHovered = false
+    @ObservedObject private var settings = ArctySettings.shared
 
     private var isSelected: Bool {
         store.state.activeTabID == tab.id
@@ -648,7 +649,7 @@ private struct SidebarTabRow: View {
     /// ("Fix login bug") — three Claude tabs in one repo would otherwise all read "demo-repo".
     /// The folder stays in the title bar and the tooltip.
     private var rowTitle: String {
-        if tab.customTitle == nil, nestedPanes.isEmpty, let topic = primaryPane?.agentTopic {
+        if tab.customTitle == nil, nestedPanes.isEmpty, settings.nameTabsByTopic, let topic = primaryPane?.agentTopic {
             return topic
         }
         return displayTitle

@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 /// Which agent CLIs this Mac has, so "new Claude tab" is one click and the launcher only offers
@@ -10,18 +11,25 @@ final class AgentLauncher: ObservableObject {
     static let shared = AgentLauncher()
 
     @Published private(set) var installed: [AgentCLI] = []
-    private var refreshing = false
+    /// What the launcher offers: installed agents minus the ones hidden in Settings.
+    @Published private(set) var offered: [AgentCLI] = []
+    @Published private(set) var isRefreshing = false
 
-    private init() {}
+    private init() {
+        $installed.combineLatest(ArctySettings.shared.$hiddenAgents)
+            .map { installed, hidden in installed.filter { !hidden.contains($0.rawValue) } }
+            .removeDuplicates()
+            .assign(to: &$offered)
+    }
 
     func refresh() {
-        guard !refreshing else { return }
-        refreshing = true
+        guard !isRefreshing else { return }
+        isRefreshing = true
         Task.detached(priority: .utility) {
             let found = Self.detect()
             await MainActor.run {
                 AgentLauncher.shared.installed = AgentCLI.launchable.filter(found.contains)
-                AgentLauncher.shared.refreshing = false
+                AgentLauncher.shared.isRefreshing = false
             }
         }
     }
