@@ -137,7 +137,7 @@ else
             -Demit-macos-app=false \
             -Demit-docs=false \
             -Di18n=false \
-            -Demit-themes=false \
+            -Demit-themes=true \
             -Doptimize=ReleaseFast
     ) || die "zig build failed. If it failed while fetching packages (HTTP 400 / connection failed),
 re-run with --no-proxy. If it failed on 'metal', see the Metal toolchain hint above."

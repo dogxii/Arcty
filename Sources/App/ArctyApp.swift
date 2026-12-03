@@ -25,8 +25,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
         if let resPath = Bundle.main.resourcePath {
             let ghosttyRes = (resPath as NSString).appendingPathComponent("ghostty")
+            // Always our own (overwrite): launched from a Ghostty shell, the inherited value points
+            // at Ghostty.app, and terminals would quietly depend on another app being installed.
             if FileManager.default.fileExists(atPath: ghosttyRes) {
-                setenv("GHOSTTY_RESOURCES_DIR", ghosttyRes, 0)
+                setenv("GHOSTTY_RESOURCES_DIR", ghosttyRes, 1)
             }
         }
 
