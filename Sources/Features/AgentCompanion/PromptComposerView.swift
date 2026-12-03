@@ -13,19 +13,23 @@ public struct PromptComposerView: View {
     public var targetLabel: String
     public var onSend: (String, Bool) -> Void
     public var onDismiss: () -> Void
+    /// Reports every edit so an unsent draft survives closing and reopening the Composer.
+    public var onDraftChange: (String) -> Void
 
     public init(
         theme: ThemeEngine = .shared,
         initialDraft: String = "",
         targetLabel: String,
         onSend: @escaping (String, Bool) -> Void,
-        onDismiss: @escaping () -> Void
+        onDismiss: @escaping () -> Void,
+        onDraftChange: @escaping (String) -> Void = { _ in }
     ) {
         self.theme = theme
         self._draft = State(initialValue: initialDraft)
         self.targetLabel = targetLabel
         self.onSend = onSend
         self.onDismiss = onDismiss
+        self.onDraftChange = onDraftChange
     }
 
     public var body: some View {
@@ -39,7 +43,7 @@ public struct PromptComposerView: View {
                 Image(systemName: "text.bubble")
                     .font(.system(size: 10.5))
                     .foregroundColor(p.accent.swiftUIColor)
-                Text("Composer → \(targetLabel)")
+                Text(verbatim: "Composer → \(targetLabel)")
                     .font(.system(size: 11, weight: .medium, design: .monospaced))
                     .foregroundColor(p.textPrimary.swiftUIColor)
                 Spacer()
@@ -115,6 +119,7 @@ public struct PromptComposerView: View {
             .padding(.vertical, 8)
         }
         .background(p.surfaceBase.swiftUIColor)
+        .onChange(of: draft) { _, newValue in onDraftChange(newValue) }
     }
 }
 

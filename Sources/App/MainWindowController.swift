@@ -642,6 +642,9 @@ public final class MainWindowController: NSWindowController {
             },
             onDismiss: { [weak self] in
                 self?.toggleComposer()
+            },
+            onDraftChange: { [weak self] draft in
+                self?.composerDraft = draft
             }
         )
         let host = NSHostingView(rootView: view)
