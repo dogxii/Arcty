@@ -44,7 +44,7 @@ final class MacConnection: ObservableObject, Identifiable {
     }
 
     static func demo() -> MacConnection {
-        let connection = MacConnection(mac: PairedMac(id: "demo", name: "Demo Mac", key: Data(), hosts: [], port: 0, pairedAt: Date()))
+        let connection = MacConnection(mac: PairedMac(id: "demo", name: String(localized: "Demo Mac"), key: Data(), hosts: [], port: 0, pairedAt: Date()))
         connection.demoEngine = DemoEngine { [weak connection] message in connection?.handle(message) }
         return connection
     }
@@ -140,7 +140,7 @@ final class MacConnection: ObservableObject, Identifiable {
         channel = nil
         pingTask?.cancel()
         guard wanted else { status = .offline; return }
-        status = .unreachable("Connection lost. Reconnecting…")
+        status = .unreachable(String(localized: "Connection lost. Reconnecting…"))
         scheduleRetry(immediately: true)
     }
 
@@ -249,11 +249,11 @@ final class MacConnection: ObservableObject, Identifiable {
 
     static func describe(_ error: Error) -> String {
         switch error {
-        case SecureChannel.Failure.timedOut: return "Your Mac didn't answer"
-        case SecureChannel.Failure.unreachable: return "Can't reach your Mac"
-        case SecureChannel.Failure.incompatible: return "Update Arcty and Arcty Remote"
-        case SecureChannel.Failure.rejected: return "This iPhone isn't paired anymore"
-        default: return "Can't reach your Mac"
+        case SecureChannel.Failure.timedOut: return String(localized: "Your Mac didn't answer")
+        case SecureChannel.Failure.unreachable: return String(localized: "Can't reach your Mac")
+        case SecureChannel.Failure.incompatible: return String(localized: "Update Arcty and Arcty Remote")
+        case SecureChannel.Failure.rejected: return String(localized: "This iPhone isn't paired anymore")
+        default: return String(localized: "Can't reach your Mac")
         }
     }
 

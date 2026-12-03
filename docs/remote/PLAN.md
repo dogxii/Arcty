@@ -76,6 +76,12 @@ at a time; give it a different bundle ID (`dev.arcty.remote.dev`) so the real on
 the paid account. First install: enable Developer Mode on the phone, then trust the developer in
 Settings › General › VPN & Device Management.
 
+Languages: English and Simplified Chinese, in `ArctyRemote/Resources/Localizable.xcstrings`
+(and `InfoPlist.xcstrings` for permission prompts). Text built in code goes through
+`String(localized:)`; after adding a string, build and add its zh-Hans entry. Mac UI names quoted
+in iOS text (Settings › iPhone, Show Pairing Code) stay English, since the Mac app is English.
+Check with `xcrun simctl launch <device> dev.arcty.remote.dev -AppleLanguages "(zh-Hans)"`.
+
 Simulator hooks (DEBUG builds, pass with `SIMCTL_CHILD_` prefix to `xcrun simctl launch`):
 `ARCTY_DEMO=1`, `ARCTY_PAIR_LINK=<arcty://pair…>`, `ARCTY_OPEN_PANE=<paneID>`, `ARCTY_DEBUG_PICK=<n>`.
 

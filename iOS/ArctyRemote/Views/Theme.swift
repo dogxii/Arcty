@@ -45,11 +45,11 @@ enum Theme {
 extension RemoteActivity {
     var label: String {
         switch self {
-        case .idle: return "Idle"
-        case .busy: return "Running"
-        case .working: return "Working"
-        case .waiting: return "Needs you"
-        case .finished: return "Done"
+        case .idle: return String(localized: "Idle")
+        case .busy: return String(localized: "Running")
+        case .working: return String(localized: "Working")
+        case .waiting: return String(localized: "Needs you")
+        case .finished: return String(localized: "Done")
         }
     }
 
@@ -76,7 +76,7 @@ enum AgentInfo {
         case "copilot": return "Copilot"
         case "cursor": return "Cursor"
         case "amp": return "Amp"
-        default: return "Shell"
+        default: return String(localized: "Shell")
         }
     }
 }

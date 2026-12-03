@@ -76,7 +76,7 @@ struct PaneView: View {
         .onDisappear { connection.unwatch(paneID) }
         .onChange(of: prompt?.choices.map(\.label)) { _, labels in
             guard labels != nil, let pane else { return }
-            AccessibilityNotification.Announcement("\(AgentInfo.name(pane.agent)) is asking: \(prompt?.question ?? "choose an option")").post()
+            AccessibilityNotification.Announcement(String(localized: "\(AgentInfo.name(pane.agent)) is asking: \(prompt?.question ?? String(localized: "choose an option"))")).post()
         }
         #if DEBUG
         .task {
@@ -141,8 +141,8 @@ struct PaneView: View {
     }
 
     private var placeholder: String {
-        guard let pane, !pane.agent.isEmpty else { return "Type a command…" }
-        return "Message \(AgentInfo.name(pane.agent))…"
+        guard let pane, !pane.agent.isEmpty else { return String(localized: "Type a command…") }
+        return String(localized: "Message \(AgentInfo.name(pane.agent))…")
     }
 }
 
@@ -209,7 +209,7 @@ private struct OfflineStrip: View {
             } else {
                 Image(systemName: "wifi.slash")
             }
-            Text(connection.status == .connecting ? "Reconnecting to \(connection.macName)…" : "Offline — replies are off until \(connection.macName) is back.")
+            Text(connection.status == .connecting ? String(localized: "Reconnecting to \(connection.macName)…") : String(localized: "Offline — replies are off until \(connection.macName) is back."))
                 .lineLimit(2)
             Spacer(minLength: 0)
         }
@@ -308,16 +308,16 @@ private struct KeyBar: View {
     let press: (RemoteKey) -> Void
 
     private let keys: [(key: RemoteKey, label: String, name: String, spoken: [String])] = [
-        (.escape, "esc", "Escape", ["Escape", "Esc"]),
-        (.interrupt, "⌃C", "Interrupt", ["Interrupt", "Control C"]),
-        (.up, "↑", "Up Arrow", ["Up"]),
-        (.down, "↓", "Down Arrow", ["Down"]),
-        (.left, "←", "Left Arrow", ["Left"]),
-        (.right, "→", "Right Arrow", ["Right"]),
-        (.tab, "⇥", "Tab", ["Tab"]),
-        (.shiftTab, "⇧⇥", "Shift Tab", ["Shift Tab", "Back Tab"]),
-        (.backspace, "⌫", "Delete", ["Delete", "Backspace"]),
-        (.enter, "⏎", "Return", ["Return", "Enter"])
+        (.escape, "esc", String(localized: "Escape"), [String(localized: "Escape"), String(localized: "Esc")]),
+        (.interrupt, "⌃C", String(localized: "Interrupt"), [String(localized: "Interrupt"), String(localized: "Control C")]),
+        (.up, "↑", String(localized: "Up Arrow"), [String(localized: "Up")]),
+        (.down, "↓", String(localized: "Down Arrow"), [String(localized: "Down")]),
+        (.left, "←", String(localized: "Left Arrow"), [String(localized: "Left")]),
+        (.right, "→", String(localized: "Right Arrow"), [String(localized: "Right")]),
+        (.tab, "⇥", String(localized: "Tab"), [String(localized: "Tab")]),
+        (.shiftTab, "⇧⇥", String(localized: "Shift Tab"), [String(localized: "Shift Tab"), String(localized: "Back Tab")]),
+        (.backspace, "⌫", String(localized: "Delete"), [String(localized: "Delete"), String(localized: "Backspace")]),
+        (.enter, "⏎", String(localized: "Return"), [String(localized: "Return"), String(localized: "Enter")])
     ]
 
     var body: some View {

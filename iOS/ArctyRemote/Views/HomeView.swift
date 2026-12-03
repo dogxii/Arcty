@@ -85,9 +85,9 @@ struct HomeView: View {
         // VoiceOver hears what sighted users see change: the link, and agents that need you.
         .onChange(of: connection.status) { old, new in
             if new == .connected, old != .connected {
-                AccessibilityNotification.Announcement("Connected to \(connection.macName)").post()
+                AccessibilityNotification.Announcement(String(localized: "Connected to \(connection.macName)")).post()
             } else if old == .connected, new != .connected {
-                AccessibilityNotification.Announcement("Disconnected from \(connection.macName)").post()
+                AccessibilityNotification.Announcement(String(localized: "Disconnected from \(connection.macName)")).post()
             }
         }
         .onChange(of: needsYou.map(\.id)) { old, new in
@@ -131,9 +131,9 @@ struct PaneRow: View {
     private var spoken: String {
         var parts = [pane.topic ?? pane.name]
         if pane.topic != nil || !pane.agent.isEmpty { parts.append(pane.agent.isEmpty ? pane.name : AgentInfo.name(pane.agent)) }
-        if pane.activity != .idle { parts.append(pane.activity == .busy ? (pane.command ?? "Running") : pane.activity.label) }
+        if pane.activity != .idle { parts.append(pane.activity == .busy ? (pane.command ?? String(localized: "Running")) : pane.activity.label) }
         parts.append(pane.folder)
-        if let branch = pane.branch { parts.append("branch \(branch)") }
+        if let branch = pane.branch { parts.append(String(localized: "branch \(branch)")) }
         return parts.joined(separator: ", ")
     }
 
@@ -151,7 +151,7 @@ struct NeedsYouRow: View {
     @ScaledMetric(relativeTo: .body) private var avatar: CGFloat = 44
 
     static func headline(_ pane: RemotePane) -> String {
-        pane.activity == .waiting ? "\(pane.name) needs you" : "\(pane.name) is done"
+        pane.activity == .waiting ? String(localized: "\(pane.name) needs you") : String(localized: "\(pane.name) is done")
     }
 
     var body: some View {
@@ -205,18 +205,18 @@ struct ConnectionBanner: View {
 
     private var title: String {
         switch connection.status {
-        case .connecting: return "Connecting to \(connection.macName)…"
-        case .unpaired: return "\(connection.macName) removed this iPhone"
+        case .connecting: return String(localized: "Connecting to \(connection.macName)…")
+        case .unpaired: return String(localized: "\(connection.macName) removed this iPhone")
         case .unreachable(let why): return why
-        default: return "Not connected"
+        default: return String(localized: "Not connected")
         }
     }
 
     private var detail: String {
         switch connection.status {
-        case .unpaired: return "Pair again from Arcty › Settings › iPhone on your Mac."
-        case .connecting: return "Make sure Arcty is open on your Mac."
-        default: return "Open Arcty on your Mac and check that Settings › iPhone is on. This iPhone needs the same Wi-Fi, or Tailscale on both. Pull down to try again."
+        case .unpaired: return String(localized: "Pair again from Arcty › Settings › iPhone on your Mac.")
+        case .connecting: return String(localized: "Make sure Arcty is open on your Mac.")
+        default: return String(localized: "Open Arcty on your Mac and check that Settings › iPhone is on. This iPhone needs the same Wi-Fi, or Tailscale on both. Pull down to try again.")
         }
     }
 }

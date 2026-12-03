@@ -159,7 +159,7 @@ struct PairingSheet: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
             Button("Pair") {
-                if let link = PairingLink(string: pasted) { pair(link) } else { phase = .failed("That isn't an Arcty pairing link.") }
+                if let link = PairingLink(string: pasted) { pair(link) } else { phase = .failed(String(localized: "That isn't an Arcty pairing link.")) }
             }
             .disabled(pasted.isEmpty)
         }
@@ -175,12 +175,12 @@ struct PairingSheet: View {
                 guard !Task.isCancelled else { return }
                 dismiss()
             } catch SecureChannel.Failure.rejected {
-                phase = .failed("Your Mac didn't accept this code. It may have expired or been used already: show a new code on your Mac and scan it.")
+                phase = .failed(String(localized: "Your Mac didn't accept this code. It may have expired or been used already: show a new code on your Mac and scan it."))
             } catch SecureChannel.Failure.incompatible {
-                phase = .failed("This version of Arcty Remote doesn't match Arcty on \(link.macName). Update both to the latest version.")
+                phase = .failed(String(localized: "This version of Arcty Remote doesn't match Arcty on \(link.macName). Update both to the latest version."))
             } catch {
                 guard !Task.isCancelled else { return }
-                phase = .failed("Can't reach \(link.macName). Check that Arcty is open, and that this iPhone is on the same Wi-Fi as your Mac (or both are on Tailscale).")
+                phase = .failed(String(localized: "Can't reach \(link.macName). Check that Arcty is open, and that this iPhone is on the same Wi-Fi as your Mac (or both are on Tailscale)."))
             }
         }
     }
