@@ -25,6 +25,16 @@ public struct PaneMetadata: Codable, Equatable, Identifiable, Sendable {
     public var listeningPorts: [Int]
     public var lastActiveAt: Date
     public var initialCommand: String?
+    /// Name of the foreground job started from the pane's shell (e.g. "npm", "claude"), refreshed by
+    /// AgentProcessMonitor. nil when the shell is idle at its prompt.
+    public var runningCommand: String?
+
+    /// Human-readable description of what would be killed by closing this pane, or nil if idle.
+    public var busyDescription: String? {
+        if agentCLI != .none { return agentCLI.rawValue }
+        if let runningCommand, !runningCommand.isEmpty { return "“\(runningCommand)”" }
+        return nil
+    }
 
     public init(
         id: String = UUID().uuidString.lowercased(),
@@ -53,6 +63,8 @@ public struct WorkspaceTab: Codable, Equatable, Identifiable, Sendable {
     public var rootNode: SplitNode
     public var focusedLeafID: String
     public var lastActiveAt: Date
+    /// Name set explicitly by the user (Rename Tab). When nil the sidebar derives a title from the cwd.
+    public var customTitle: String?
 
     public init(
         id: String = UUID().uuidString.lowercased(),
@@ -179,8 +191,8 @@ public struct PersistedAppState: Codable, Equatable, Sendable {
     }
 }
 
-/// Persists browser-like Spaces, Tabs, Split Trees, and Cmd+Shift+T closed-tab trash queue
-/// to ~/Library/Application Support/Arcty/state.json (upgradable to GRDB SQLite + FTS5 in M2).
+/// Persists browser-like Spaces, Tabs, Split Trees, and the Cmd+Shift+T closed-tab trash queue
+/// to ~/Library/Application Support/Arcty/state.json.
 @MainActor
 public final class WorkspaceStore: ObservableObject {
     public static let shared = WorkspaceStore()
@@ -191,10 +203,11 @@ public final class WorkspaceStore: ObservableObject {
 
     private let stateURL: URL
     private let trashTTLSeconds: TimeInterval = 30 * 60 // 30 minutes delayed zmx GC
+    private var pendingSave: DispatchWorkItem?
 
     private init() {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        let dir = appSupport.appendingPathComponent("Arcty", isDirectory: true)
+        let dir = appSupport.appendingPathComponent(AppProfile.supportDirectoryName, isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         self.stateURL = dir.appendingPathComponent("state.json")
 
@@ -202,7 +215,7 @@ public final class WorkspaceStore: ObservableObject {
             self.state = loaded
         } else {
             self.state = Self.makeInitialState()
-            save()
+            saveNow()
         }
     }
 
@@ -226,7 +239,23 @@ public final class WorkspaceStore: ObservableObject {
         return try? decoder.decode(PersistedAppState.self, from: data)
     }
 
+    /// Schedules a coalesced write. State changes arrive in bursts (title/cwd updates, divider drags,
+    /// agent polling), so writes are debounced instead of re-encoding the whole file on every change.
     public func save() {
+        pendingSave?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                self?.saveNow()
+            }
+        }
+        pendingSave = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+    }
+
+    /// Writes state to disk immediately (app termination).
+    public func saveNow() {
+        pendingSave?.cancel()
+        pendingSave = nil
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
@@ -241,6 +270,37 @@ public final class WorkspaceStore: ObservableObject {
 
     public func tabs(in spaceID: String) -> [WorkspaceTab] {
         state.tabs.filter { $0.spaceID == spaceID }
+    }
+
+    /// Tabs of a space in sidebar order: pinned first, then regular sessions.
+    public func orderedTabs(in spaceID: String) -> [WorkspaceTab] {
+        let spaceTabs = tabs(in: spaceID)
+        return spaceTabs.filter(\.isPinned) + spaceTabs.filter { !$0.isPinned }
+    }
+
+    /// The pane that represents a tab in the sidebar / Omnibar: its focused pane, else its first pane.
+    public func primaryPane(of tab: WorkspaceTab) -> PaneMetadata? {
+        if case .terminal(let paneID) = tab.rootNode.content(forLeafID: tab.focusedLeafID),
+           let pane = state.panes[paneID] {
+            return pane
+        }
+        return tab.rootNode.allTerminalPaneIDs.lazy.compactMap { self.state.panes[$0] }.first
+    }
+
+    /// User-facing tab title: the custom name if set, otherwise the primary pane's folder name.
+    public func displayTitle(for tab: WorkspaceTab) -> String {
+        if let custom = tab.customTitle, !custom.isEmpty { return custom }
+        if let pane = primaryPane(of: tab) {
+            return Self.folderLabel(for: pane.cwd)
+        }
+        return tab.title
+    }
+
+    public static func folderLabel(for path: String) -> String {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        if path == home { return "~" }
+        let folder = URL(fileURLWithPath: path).lastPathComponent
+        return folder.isEmpty ? path : folder
     }
 
     @discardableResult
@@ -291,10 +351,11 @@ public final class WorkspaceStore: ObservableObject {
         save()
     }
 
+    /// Sets a custom tab name; an empty name reverts to the automatic folder-based title.
     public func renameTab(tabID: String, title: String) {
+        guard let idx = state.tabs.firstIndex(where: { $0.id == tabID }) else { return }
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let idx = state.tabs.firstIndex(where: { $0.id == tabID }) else { return }
-        state.tabs[idx].title = trimmed
+        state.tabs[idx].customTitle = trimmed.isEmpty ? nil : trimmed
         save()
     }
 
@@ -425,9 +486,10 @@ public final class WorkspaceStore: ObservableObject {
     public func deleteSpace(spaceID: String) {
         guard state.spaces.count > 1,
               let idx = state.spaces.firstIndex(where: { $0.id == spaceID }) else { return }
-        let spaceTabs = tabs(in: spaceID)
-        for t in spaceTabs {
-            closeTab(t.id)
+        // Trash the space's tabs without the usual "select a neighbour / open a fresh tab" step,
+        // which would otherwise create an orphan tab inside the space being deleted.
+        for t in tabs(in: spaceID) {
+            trashTab(t.id)
         }
         state.spaces.remove(at: idx)
         if state.activeSpaceID == spaceID, let first = state.spaces.first {
@@ -437,15 +499,13 @@ public final class WorkspaceStore: ObservableObject {
     }
 
     public func selectTab(atZeroBasedIndex index: Int) {
-        let spaceTabs = tabs(in: state.activeSpaceID)
-        let ordered = spaceTabs.filter(\.isPinned) + spaceTabs.filter { !$0.isPinned }
+        let ordered = orderedTabs(in: state.activeSpaceID)
         guard index >= 0 && index < ordered.count else { return }
         selectTab(ordered[index].id)
     }
 
     public func selectAdjacentTab(delta: Int) {
-        let spaceTabs = tabs(in: state.activeSpaceID)
-        let ordered = spaceTabs.filter(\.isPinned) + spaceTabs.filter { !$0.isPinned }
+        let ordered = orderedTabs(in: state.activeSpaceID)
         guard ordered.count > 1,
               let currentID = state.activeTabID,
               let idx = ordered.firstIndex(where: { $0.id == currentID }) else { return }
@@ -500,43 +560,69 @@ public final class WorkspaceStore: ObservableObject {
     }
 
     /// Smart Cmd+W: if the active tab has multiple splits, closes only the focused split leaf
-    /// (detaching its pane); if it's the last pane in the tab, moves the tab into Cmd+Shift+T trash.
+    /// (killing its pane); if it's the last pane in the tab, moves the tab into the Cmd+Shift+T trash.
     /// Returns the pane IDs whose GPU surfaces should be detached.
     @discardableResult
     public func closeFocusedPaneOrTab() -> [String] {
-        guard let tabIdx = state.tabs.firstIndex(where: { $0.id == state.activeTabID }) else { return [] }
-        let tab = state.tabs[tabIdx]
-        let allLeafIDs = tab.rootNode.allLeafIDs
-        if allLeafIDs.count > 1 {
-            let targetLeaf = tab.focusedLeafID
-            var detached: [String] = []
-            if case .terminal(let paneID) = tab.rootNode.content(forLeafID: targetLeaf) {
-                detached.append(paneID)
-                if let removed = state.panes.removeValue(forKey: paneID) {
-                    ZmxSessionManager.shared.killSession(removed.zmxSessionName)
-                }
-            }
-            if let remainingTree = tab.rootNode.removing(leafID: targetLeaf) {
-                state.tabs[tabIdx].rootNode = remainingTree
-                if let nextLeaf = remainingTree.allLeafIDs.first {
-                    state.tabs[tabIdx].focusedLeafID = nextLeaf
-                }
-                save()
-                return detached
-            }
+        guard let tab = activeTab else { return [] }
+        if tab.rootNode.allLeafIDs.count > 1 {
+            return closeLeaf(tab.focusedLeafID, inTab: tab.id, killSession: true)
         }
-
         let paneIDs = tab.rootNode.allTerminalPaneIDs
         closeTab(tab.id)
         return paneIDs
     }
 
-    /// Closes a tab into the Cmd+Shift+T trash queue WITHOUT killing its zmx sessions immediately!
+    /// Removes one leaf from a multi-pane tab and moves focus to its neighbour.
+    @discardableResult
+    private func closeLeaf(_ leafID: String, inTab tabID: String, killSession: Bool) -> [String] {
+        guard let tabIdx = state.tabs.firstIndex(where: { $0.id == tabID }) else { return [] }
+        let tab = state.tabs[tabIdx]
+        let leaves = tab.rootNode.allLeafIDs
+        guard leaves.count > 1, let remainingTree = tab.rootNode.removing(leafID: leafID) else { return [] }
+
+        var detached: [String] = []
+        if case .terminal(let paneID) = tab.rootNode.content(forLeafID: leafID) {
+            detached.append(paneID)
+            if let removed = state.panes.removeValue(forKey: paneID), killSession {
+                ZmxSessionManager.shared.killSession(removed.zmxSessionName)
+            }
+        }
+        state.tabs[tabIdx].rootNode = remainingTree
+        if tab.focusedLeafID == leafID, let idx = leaves.firstIndex(of: leafID) {
+            // Focus the previous pane (like Ghostty / iTerm), or the next one when closing the first.
+            state.tabs[tabIdx].focusedLeafID = idx > 0 ? leaves[idx - 1] : leaves[idx + 1]
+        }
+        save()
+        return detached
+    }
+
+    /// Closes a tab into the Cmd+Shift+T trash queue WITHOUT killing its zmx sessions immediately,
+    /// then selects the neighbouring tab like a browser does.
     public func closeTab(_ tabID: String) {
-        guard let idx = state.tabs.firstIndex(where: { $0.id == tabID }) else { return }
+        let ordered = orderedTabs(in: state.activeSpaceID)
+        let wasActive = state.activeTabID == tabID
+        let closedIdx = ordered.firstIndex(where: { $0.id == tabID })
+        guard trashTab(tabID) else { return }
+
+        if wasActive {
+            let remaining = orderedTabs(in: state.activeSpaceID)
+            if remaining.isEmpty {
+                _ = createTab(in: state.activeSpaceID)
+            } else {
+                let next = remaining[min(closedIdx ?? remaining.count - 1, remaining.count - 1)]
+                state.activeTabID = next.id
+            }
+        }
+        save()
+    }
+
+    /// Moves a tab and its panes into the trash queue, without touching the selection.
+    @discardableResult
+    private func trashTab(_ tabID: String) -> Bool {
+        guard let idx = state.tabs.firstIndex(where: { $0.id == tabID }) else { return false }
         let tab = state.tabs.remove(at: idx)
-        let paneIDs = tab.rootNode.allTerminalPaneIDs
-        let paneMetas = paneIDs.compactMap { state.panes.removeValue(forKey: $0) }
+        let paneMetas = tab.rootNode.allTerminalPaneIDs.compactMap { state.panes.removeValue(forKey: $0) }
         state.closedTabs.insert(ClosedTabEntry(tab: tab, panes: paneMetas), at: 0)
         if state.closedTabs.count > 25 {
             let overflow = state.closedTabs.removeLast()
@@ -544,19 +630,39 @@ public final class WorkspaceStore: ObservableObject {
                 ZmxSessionManager.shared.killSession(p.zmxSessionName)
             }
         }
+        return true
+    }
 
-        if state.activeTabID == tabID {
-            let remainingInSpace = tabs(in: state.activeSpaceID)
-            if let next = remainingInSpace.last {
-                state.activeTabID = next.id
+    /// Called when a pane's process exits (e.g. the user typed `exit`). The pane is closed for good:
+    /// there is nothing left to restore, so it bypasses the Cmd+Shift+T trash.
+    /// Returns the pane IDs whose surfaces should be detached.
+    @discardableResult
+    public func closeExitedPane(_ paneID: String) -> [String] {
+        guard let tab = state.tabs.first(where: { $0.rootNode.allTerminalPaneIDs.contains(paneID) }) else { return [] }
+        if tab.rootNode.allLeafIDs.count > 1,
+           let leafID = tab.rootNode.leafID(forPaneID: paneID) {
+            return closeLeaf(leafID, inTab: tab.id, killSession: true)
+        }
+
+        let ordered = orderedTabs(in: tab.spaceID)
+        let closedIdx = ordered.firstIndex(where: { $0.id == tab.id })
+        state.tabs.removeAll { $0.id == tab.id }
+        if let pane = state.panes.removeValue(forKey: paneID) {
+            ZmxSessionManager.shared.killSession(pane.zmxSessionName)
+        }
+        if state.activeTabID == tab.id {
+            let remaining = orderedTabs(in: tab.spaceID)
+            if remaining.isEmpty {
+                _ = createTab(in: tab.spaceID)
             } else {
-                _ = createTab(in: state.activeSpaceID)
+                state.activeTabID = remaining[min(closedIdx ?? 0, remaining.count - 1)].id
             }
         }
         save()
+        return [paneID]
     }
 
-    /// Reopens the most recently closed tab (Cmd+Shift+T), reattaching its live zmx sessions!
+    /// Reopens the most recently closed tab (Cmd+Shift+T), reattaching its live zmx sessions.
     @discardableResult
     public func reopenLastClosedTab() -> WorkspaceTab? {
         guard !state.closedTabs.isEmpty else { return nil }
@@ -564,11 +670,16 @@ public final class WorkspaceStore: ObservableObject {
         for pane in entry.panes {
             state.panes[pane.id] = pane
         }
-        state.tabs.append(entry.tab)
-        state.activeSpaceID = entry.tab.spaceID
-        state.activeTabID = entry.tab.id
+        var tab = entry.tab
+        // Its space may have been deleted since; reopen into the current space instead.
+        if !state.spaces.contains(where: { $0.id == tab.spaceID }) {
+            tab.spaceID = state.activeSpaceID
+        }
+        state.tabs.append(tab)
+        state.activeSpaceID = tab.spaceID
+        state.activeTabID = tab.id
         save()
-        return entry.tab
+        return tab
     }
 
     public func updateSplitRatio(tabID: String, splitID: String, ratio: Double) {

@@ -42,6 +42,8 @@ public final class MainWindowController: NSWindowController {
     private var omnibarBackdrop: DismissibleBackdropView?
 
     private var cancellables: Set<AnyCancellable> = []
+    private var lastRenderKey: RenderKey?
+    private var lastPanelKey: PanelKey?
     private var composerDraft: String = ""
     private var isComposerVisible: Bool = false
     private var isOmnibarVisible: Bool = false
@@ -118,6 +120,9 @@ public final class MainWindowController: NSWindowController {
             onNewTab: { [weak self] in self?.newTab() },
             onCreateSpace: { [weak self] in self?.promptCreateSpace() },
             onRenameSpace: { [weak self] spaceID in self?.promptRenameSpace(spaceID) },
+            onDeleteSpace: { [weak self] spaceID in self?.promptDeleteSpace(spaceID) },
+            onRenameTab: { [weak self] tabID in self?.promptRenameTab(tabID) },
+            onCloseTab: { [weak self] tabID in self?.closeTab(tabID) },
             onSaveBlueprint: { [weak self] tabID in self?.promptSaveBlueprint(tabID) },
             onCreateWorktree: { [weak self] repoRoot in self?.promptCreateWorktree(repoRoot: repoRoot) },
             onRemoveWorktree: { [weak self] repoRoot, wt in self?.promptRemoveWorktree(repoRoot: repoRoot, worktree: wt) },
@@ -209,6 +214,17 @@ public final class MainWindowController: NSWindowController {
         GhosttyRuntime.shared.onSurfaceRequestedNewTab = { [weak self] in
             self?.newTab()
         }
+        GhosttyRuntime.shared.onWindowCommand = { [weak self] command in
+            guard let self else { return }
+            switch command {
+            case .toggleFullscreen:
+                self.window?.toggleFullScreen(nil)
+            case .closeTab:
+                self.closeActiveTab()
+            case .focusSplit(let delta):
+                self.store.cycleFocusedLeaf(delta: delta)
+            }
+        }
         GhosttyRuntime.shared.onOpenLocalFile = { [weak self] url, _ in
             guard let self else { return }
             self.store.openFileInPreview(url)
@@ -217,13 +233,24 @@ public final class MainWindowController: NSWindowController {
         }
     }
 
+    /// What the center split view depends on. Pane metadata (titles, cwd, agent status, ports)
+    /// changes constantly and must not rebuild the split tree or move keyboard focus.
+    private struct RenderKey: Equatable {
+        let tabID: String?
+        let root: SplitNode?
+        let focusedLeafID: String?
+    }
+
+    private struct PanelKey: Equatable {
+        let sidebarVisible: Bool
+        let inspectorVisible: Bool
+    }
+
     private func bindState() {
         store.$state
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
-                self?.syncInspectorVisibility()
-                self?.renderActiveTab()
-                self?.layoutZones()
+                self?.stateDidChange()
             }
             .store(in: &cancellables)
 
@@ -318,8 +345,29 @@ public final class MainWindowController: NSWindowController {
         }
     }
 
-    private func renderActiveTab() {
+    private func stateDidChange() {
+        let state = store.state
+        let panels = PanelKey(sidebarVisible: state.sidebarVisible, inspectorVisible: state.inspectorVisible)
+        if panels != lastPanelKey {
+            lastPanelKey = panels
+            syncInspectorVisibility()
+            layoutZones()
+        }
+
+        let tab = store.activeTab
+        let key = RenderKey(tabID: tab?.id, root: tab?.rootNode, focusedLeafID: tab?.focusedLeafID)
+        guard key != lastRenderKey else { return }
+        let previous = lastRenderKey
+        lastRenderKey = key
+        // Only move keyboard focus when the user switched tabs or panes; a divider drag
+        // (ratio change) must not yank focus out of e.g. the inspector.
+        let focusChanged = previous?.tabID != key.tabID || previous?.focusedLeafID != key.focusedLeafID
+        renderActiveTab(moveFocus: focusChanged)
+    }
+
+    private func renderActiveTab(moveFocus: Bool = true) {
         guard let tab = store.activeTab else { return }
+        lastRenderKey = RenderKey(tabID: tab.id, root: tab.rootNode, focusedLeafID: tab.focusedLeafID)
         let visiblePaneIDs = Set(tab.rootNode.allTerminalPaneIDs)
         TabSleepingController.shared.markVisiblePanes(visiblePaneIDs)
 
@@ -344,6 +392,9 @@ public final class MainWindowController: NSWindowController {
                     }
                     self.splitContainer.updateFocusStyles()
                 }
+                view.onSurfaceExited = { [weak self] exitedPaneID in
+                    self?.handlePaneExited(exitedPaneID)
+                }
                 return view
             case .preview(let target):
                 return NSTextField(labelWithString: "Preview: \(target.path)")
@@ -351,7 +402,16 @@ public final class MainWindowController: NSWindowController {
         }
 
         layoutZones()
-        focusActiveTerminal()
+        if moveFocus {
+            focusActiveTerminal()
+        }
+    }
+
+    /// The pane's shell / command exited: close it like Ghostty does instead of leaving a dead view.
+    private func handlePaneExited(_ paneID: String) {
+        for detached in store.closeExitedPane(paneID) {
+            TabSleepingController.shared.detachSurface(for: detached)
+        }
     }
 
     public func focusActiveTerminal() {
@@ -380,11 +440,89 @@ public final class MainWindowController: NSWindowController {
         _ = store.createTab()
     }
 
+    /// Cmd+W. Closing a whole tab is undoable (Cmd+Shift+T keeps its processes alive), but closing
+    /// one split kills its session immediately — so ask first if something is still running there.
     @objc public func closeActiveTab(_ sender: Any? = nil) {
-        let detachedPanes = store.closeFocusedPaneOrTab()
-        for paneID in detachedPanes {
+        guard let tab = store.activeTab else { return }
+        let isSplitClose = tab.rootNode.allLeafIDs.count > 1
+        if isSplitClose, let pane = store.focusedTerminalPane(), let window, let busy = pane.busyDescription {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "Close this pane?"
+            alert.informativeText = "\(busy) is still running in it. Closing the pane ends the process."
+            alert.addButton(withTitle: "Close Pane")
+            alert.addButton(withTitle: "Cancel")
+            alert.beginSheetModal(for: window) { [weak self] response in
+                guard response == .alertFirstButtonReturn else { return }
+                Task { @MainActor in self?.performCloseFocused() }
+            }
+            return
+        }
+        performCloseFocused()
+    }
+
+    private func performCloseFocused() {
+        for paneID in store.closeFocusedPaneOrTab() {
             TabSleepingController.shared.detachSurface(for: paneID)
         }
+    }
+
+    private func closeTab(_ tabID: String) {
+        guard let tab = store.state.tabs.first(where: { $0.id == tabID }) else { return }
+        for paneID in tab.rootNode.allTerminalPaneIDs {
+            TabSleepingController.shared.detachSurface(for: paneID)
+        }
+        store.closeTab(tabID)
+    }
+
+    /// Selects the tab containing a pane and focuses that pane (notification click).
+    public func revealPane(_ paneID: String) {
+        guard let tab = store.state.tabs.first(where: { $0.rootNode.allTerminalPaneIDs.contains(paneID) }) else { return }
+        store.selectTab(tab.id)
+        if let leafID = tab.rootNode.leafID(forPaneID: paneID) {
+            store.setFocusedLeaf(leafID, in: tab.id)
+        }
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    @objc public func newSpace(_ sender: Any? = nil) {
+        promptCreateSpace()
+    }
+
+    @objc public func renameActiveTab(_ sender: Any? = nil) {
+        guard let tabID = store.state.activeTabID else { return }
+        promptRenameTab(tabID)
+    }
+
+    @objc public func openGhosttyConfig(_ sender: Any? = nil) {
+        GhosttyRuntime.shared.openConfigFile()
+    }
+
+    @objc public func reloadGhosttyConfig(_ sender: Any? = nil) {
+        GhosttyRuntime.shared.reloadConfig()
+    }
+
+    @objc public func increaseFontSize(_ sender: Any? = nil) {
+        focusedSurfaceView()?.performBindingAction("increase_font_size:1")
+    }
+
+    @objc public func decreaseFontSize(_ sender: Any? = nil) {
+        focusedSurfaceView()?.performBindingAction("decrease_font_size:1")
+    }
+
+    @objc public func resetFontSize(_ sender: Any? = nil) {
+        focusedSurfaceView()?.performBindingAction("reset_font_size")
+    }
+
+    @objc public func openProjectPage(_ sender: Any? = nil) {
+        if let url = URL(string: "https://github.com/dogxii/Arcty") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    private func focusedSurfaceView() -> TerminalSurfaceView? {
+        guard let pane = store.focusedTerminalPane() else { return nil }
+        return TabSleepingController.shared.existingSurface(for: pane.id)
     }
 
     @objc public func reopenClosedTab(_ sender: Any? = nil) {
@@ -536,6 +674,55 @@ public final class MainWindowController: NSWindowController {
         }
     }
 
+    private func promptRenameTab(_ tabID: String) {
+        guard let window, let tab = store.state.tabs.first(where: { $0.id == tabID }) else { return }
+        let alert = NSAlert()
+        alert.messageText = "Rename Tab"
+        alert.informativeText = "Leave empty to name the tab after its folder automatically."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.stringValue = tab.customTitle ?? ""
+        if let pane = store.primaryPane(of: tab) {
+            field.placeholderString = WorkspaceStore.folderLabel(for: pane.cwd)
+        }
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        alert.addButton(withTitle: "Rename")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertFirstButtonReturn else { return }
+            Task { @MainActor in
+                self?.store.renameTab(tabID: tabID, title: field.stringValue)
+            }
+        }
+    }
+
+    private func promptDeleteSpace(_ spaceID: String) {
+        guard let window, let space = store.state.spaces.first(where: { $0.id == spaceID }) else { return }
+        let tabCount = store.tabs(in: spaceID).count
+        guard tabCount > 0 else {
+            store.deleteSpace(spaceID: spaceID)
+            return
+        }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Delete Space “\(space.name)”?"
+        alert.informativeText = "Its \(tabCount) tab\(tabCount == 1 ? "" : "s") will be closed. You can still reopen them with ⇧⌘T for 30 minutes."
+        alert.addButton(withTitle: "Delete Space")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertFirstButtonReturn else { return }
+            Task { @MainActor in
+                guard let self else { return }
+                for tab in self.store.tabs(in: spaceID) {
+                    for paneID in tab.rootNode.allTerminalPaneIDs {
+                        TabSleepingController.shared.detachSurface(for: paneID)
+                    }
+                }
+                self.store.deleteSpace(spaceID: spaceID)
+            }
+        }
+    }
+
     private func promptSaveBlueprint(_ tabID: String) {
         guard let window, let tab = store.state.tabs.first(where: { $0.id == tabID }) else { return }
         let alert = NSAlert()
@@ -618,10 +805,14 @@ public final class MainWindowController: NSWindowController {
 
     private func injectIntoFocusedPane(_ text: String, submit: Bool) {
         guard let pane = store.focusedTerminalPane() else { return }
-        if let surfaceView = TabSleepingController.shared.existingSurface(for: pane.id) {
+        if let surfaceView = TabSleepingController.shared.existingSurface(for: pane.id), surfaceView.surface != nil {
             surfaceView.pasteText(text)
             if submit {
-                _ = ZmxSessionManager.shared.sendText("\r", to: pane.zmxSessionName, bracketedPaste: false)
+                // Send Enter through the same PTY path as the paste (a separate `zmx send` could
+                // overtake it), after a beat so TUIs like claude / codex finish ingesting the paste.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                    surfaceView.sendReturnKey()
+                }
             }
             window?.makeFirstResponder(surfaceView)
         } else {

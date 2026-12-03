@@ -95,6 +95,14 @@ public final class GhosttyRuntime {
     public var onSurfaceRequestedSplit: ((String, SplitAxis) -> Void)?
     public var onSurfaceRequestedNewTab: (() -> Void)?
 
+    /// Window-level commands triggered by Ghostty keybindings in the user's config.
+    public enum WindowCommand: Sendable {
+        case toggleFullscreen
+        case closeTab
+        case focusSplit(delta: Int)
+    }
+    public var onWindowCommand: ((WindowCommand) -> Void)?
+
     private var initialized = false
 
     private init() {}
@@ -149,6 +157,42 @@ public final class GhosttyRuntime {
                 if let app = self?.app { ghostty_app_keyboard_changed(app) }
             }
         }
+    }
+
+    /// Re-reads the Ghostty config files and applies them to every surface (Cmd+Shift+,).
+    public func reloadConfig() {
+        guard let app, let fresh = ghostty_config_new() else { return }
+        ghostty_config_load_default_files(fresh)
+        ghostty_config_load_recursive_files(fresh)
+        ghostty_config_finalize(fresh)
+        ghostty_app_update_config(app, fresh)
+        if let old = config {
+            ghostty_config_free(old)
+        }
+        config = fresh
+        ThemeEngine.shared.syncWithGhosttyConfig(fresh)
+    }
+
+    /// Opens the Ghostty config file (which Arcty shares) in the default text editor, creating it if needed.
+    public func openConfigFile() {
+        let str = ghostty_config_open_path()
+        defer { ghostty_string_free(str) }
+        guard let ptr = str.ptr, str.len > 0 else { return }
+        let data = Data(bytes: ptr, count: Int(str.len))
+        guard let path = String(data: data, encoding: .utf8) else { return }
+
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: path) {
+            try? fm.createDirectory(
+                at: URL(fileURLWithPath: path).deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            fm.createFile(atPath: path, contents: Data())
+        }
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        proc.arguments = ["-t", path]
+        try? proc.run()
     }
 
     public func tick() {
@@ -276,6 +320,54 @@ public final class GhosttyRuntime {
         case GHOSTTY_ACTION_NEW_TAB:
             DispatchQueue.main.async {
                 GhosttyRuntime.shared.onSurfaceRequestedNewTab?()
+            }
+            return true
+
+        case GHOSTTY_ACTION_SHOW_CHILD_EXITED:
+            // Ghostty forces `wait-after-command` for embedder-supplied commands (our `zmx attach`),
+            // so on its own it would leave a dead "press any key" pane behind. Close the pane like a
+            // normal terminal does when the shell exits. A command that died almost immediately is
+            // left to Ghostty's error message instead, so a broken setup can't loop reopening tabs.
+            let runtimeMs = action.action.child_exited.timetime_ms
+            guard let surfaceView, runtimeMs >= 500 else { return false }
+            DispatchQueue.main.async {
+                surfaceView.handleSurfaceClosed()
+            }
+            return true
+
+        case GHOSTTY_ACTION_OPEN_CONFIG:
+            DispatchQueue.main.async {
+                GhosttyRuntime.shared.openConfigFile()
+            }
+            return true
+
+        case GHOSTTY_ACTION_RELOAD_CONFIG:
+            DispatchQueue.main.async {
+                GhosttyRuntime.shared.reloadConfig()
+            }
+            return true
+
+        case GHOSTTY_ACTION_TOGGLE_FULLSCREEN:
+            DispatchQueue.main.async {
+                GhosttyRuntime.shared.onWindowCommand?(.toggleFullscreen)
+            }
+            return true
+
+        case GHOSTTY_ACTION_CLOSE_TAB:
+            DispatchQueue.main.async {
+                GhosttyRuntime.shared.onWindowCommand?(.closeTab)
+            }
+            return true
+
+        case GHOSTTY_ACTION_GOTO_SPLIT:
+            let direction = action.action.goto_split
+            let delta: Int
+            switch direction {
+            case GHOSTTY_GOTO_SPLIT_PREVIOUS, GHOSTTY_GOTO_SPLIT_UP, GHOSTTY_GOTO_SPLIT_LEFT: delta = -1
+            default: delta = 1
+            }
+            DispatchQueue.main.async {
+                GhosttyRuntime.shared.onWindowCommand?(.focusSplit(delta: delta))
             }
             return true
 

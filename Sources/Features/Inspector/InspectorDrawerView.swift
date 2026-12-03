@@ -134,10 +134,10 @@ public struct InspectorDrawerView: View {
                     }
                     .buttonStyle(.plain)
 
-                    Text("+\(snap.totalAdditions)")
+                    Text(verbatim: "+\(snap.totalAdditions)")
                         .font(.system(size: 10, design: .monospaced))
                         .foregroundColor(p.diffAddFg.swiftUIColor)
-                    Text("-\(snap.totalDeletions)")
+                    Text(verbatim: "-\(snap.totalDeletions)")
                         .font(.system(size: 10, design: .monospaced))
                         .foregroundColor(p.diffDelFg.swiftUIColor)
                     Spacer()
@@ -184,12 +184,12 @@ public struct InspectorDrawerView: View {
                                                 .lineLimit(1)
                                             Spacer(minLength: 4)
                                             if file.additions > 0 {
-                                                Text("+\(file.additions)")
+                                                Text(verbatim: "+\(file.additions)")
                                                     .font(.system(size: 9.5, design: .monospaced))
                                                     .foregroundColor(p.diffAddFg.swiftUIColor)
                                             }
                                             if file.deletions > 0 {
-                                                Text("-\(file.deletions)")
+                                                Text(verbatim: "-\(file.deletions)")
                                                     .font(.system(size: 9.5, design: .monospaced))
                                                     .foregroundColor(p.diffDelFg.swiftUIColor)
                                             }
@@ -580,7 +580,7 @@ private struct NativeFilePreviewHost: View {
 
                     Rectangle().fill(palette.hairlineBorder.swiftUIColor).frame(height: 1)
                     HStack(spacing: 8) {
-                        Text("\(Int(nsImg.size.width))×\(Int(nsImg.size.height))")
+                        Text(verbatim: "\(Int(nsImg.size.width))×\(Int(nsImg.size.height))")
                             .font(.system(size: 10, design: .monospaced))
                             .foregroundColor(palette.textMuted.swiftUIColor)
                         Spacer()

@@ -2,7 +2,7 @@ import AppKit
 import UserNotifications
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     private var mainWindowController: MainWindowController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -20,14 +20,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         TabSleepingController.shared.start()
         AgentProcessMonitor.shared.start()
 
-        // Request macOS notification permission for background Agent approval alerts (only when running inside .app bundle)
+        // Notifications (agent waiting for input, OSC 9/777) only work inside a real .app bundle.
         if Bundle.main.bundlePath.hasSuffix(".app") {
-            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+            let center = UNUserNotificationCenter.current()
+            center.delegate = self
+            center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
         }
 
         let controller = MainWindowController()
         self.mainWindowController = controller
-        buildMainMenu(controller: controller)
+        NSApp.mainMenu = MainMenuBuilder.build(controller: controller)
 
         controller.showWindow(nil)
         controller.window?.makeKeyAndOrderFront(nil)
@@ -44,77 +46,153 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        WorkspaceStore.shared.save()
+        WorkspaceStore.shared.saveNow()
     }
 
-    private func buildMainMenu(controller: MainWindowController) {
+    // MARK: - UNUserNotificationCenterDelegate
+
+    /// Show banners even while Arcty is frontmost: they are only posted for panes the user isn't looking at.
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        completionHandler([.banner, .sound])
+    }
+
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        let paneID = response.notification.request.content.userInfo[AgentProcessMonitor.paneIDUserInfoKey] as? String
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                NSApp.activate(ignoringOtherApps: true)
+                if let paneID {
+                    self.mainWindowController?.revealPane(paneID)
+                }
+            }
+        }
+        completionHandler()
+    }
+}
+
+/// Standard macOS menu bar. Session commands target the window controller directly so their
+/// shortcuts work no matter which view has focus; Edit/Window items go through the responder chain
+/// so text fields (Omnibar, rename sheets, Composer) get Undo/Cut/Copy/Paste as expected.
+@MainActor
+enum MainMenuBuilder {
+    static func build(controller: MainWindowController) -> NSMenu {
         let mainMenu = NSMenu()
 
-        func makeItem(
+        func item(
             _ title: String,
-            action: Selector,
-            key: String,
-            mods: NSEvent.ModifierFlags = [.command],
-            target: AnyObject? = nil
+            _ action: Selector?,
+            _ key: String = "",
+            _ mods: NSEvent.ModifierFlags = [.command],
+            target: AnyObject? = nil,
+            tag: Int = 0
         ) -> NSMenuItem {
-            let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
-            item.keyEquivalentModifierMask = mods
-            item.target = target
-            return item
+            let menuItem = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            menuItem.keyEquivalentModifierMask = mods
+            menuItem.target = target
+            menuItem.tag = tag
+            return menuItem
         }
 
-        // App Menu
-        let appItem = NSMenuItem()
-        let appMenu = NSMenu(title: "Arcty")
-        appMenu.addItem(makeItem("About Arcty", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), key: "", mods: [], target: NSApp))
-        appMenu.addItem(.separator())
-        appMenu.addItem(makeItem("Quit Arcty", action: #selector(NSApplication.terminate(_:)), key: "q", target: NSApp))
-        appItem.submenu = appMenu
-        mainMenu.addItem(appItem)
+        func submenu(_ title: String, _ items: [NSMenuItem]) -> NSMenu {
+            let menu = NSMenu(title: title)
+            items.forEach(menu.addItem)
+            let holder = NSMenuItem()
+            holder.submenu = menu
+            mainMenu.addItem(holder)
+            return menu
+        }
 
-        // Shell / Browser Session Menu (bound directly to MainWindowController so shortcuts always work!)
-        let shellItem = NSMenuItem()
-        let shellMenu = NSMenu(title: "Sessions")
-        shellMenu.addItem(makeItem("New Tab", action: #selector(MainWindowController.newTab(_:)), key: "t", target: controller))
-        shellMenu.addItem(makeItem("Reopen Closed Tab", action: #selector(MainWindowController.reopenClosedTab(_:)), key: "t", mods: [.command, .shift], target: controller))
-        shellMenu.addItem(makeItem("Close Tab", action: #selector(MainWindowController.closeActiveTab(_:)), key: "w", target: controller))
-        shellMenu.addItem(.separator())
-        shellMenu.addItem(makeItem("Split Right", action: #selector(MainWindowController.splitHorizontal(_:)), key: "d", target: controller))
-        shellMenu.addItem(makeItem("Split Down", action: #selector(MainWindowController.splitVertical(_:)), key: "d", mods: [.command, .shift], target: controller))
-        shellMenu.addItem(makeItem("Previous Split", action: #selector(MainWindowController.focusPrevSplit(_:)), key: "[", target: controller))
-        shellMenu.addItem(makeItem("Next Split", action: #selector(MainWindowController.focusNextSplit(_:)), key: "]", target: controller))
-        shellMenu.addItem(.separator())
-        shellMenu.addItem(makeItem("Previous Tab", action: #selector(MainWindowController.selectPrevTab(_:)), key: "[", mods: [.command, .shift], target: controller))
-        shellMenu.addItem(makeItem("Next Tab", action: #selector(MainWindowController.selectNextTab(_:)), key: "]", mods: [.command, .shift], target: controller))
+        let c = controller
+        typealias MWC = MainWindowController
+
+        // App
+        _ = submenu("Arcty", [
+            item("About Arcty", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), target: NSApp),
+            .separator(),
+            item("Open Ghostty Config…", #selector(MWC.openGhosttyConfig(_:)), ",", target: c),
+            item("Reload Ghostty Config", #selector(MWC.reloadGhosttyConfig(_:)), ",", [.command, .shift], target: c),
+            .separator(),
+            item("Hide Arcty", #selector(NSApplication.hide(_:)), "h", target: NSApp),
+            item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option], target: NSApp),
+            item("Show All", #selector(NSApplication.unhideAllApplications(_:)), target: NSApp),
+            .separator(),
+            item("Quit Arcty", #selector(NSApplication.terminate(_:)), "q", target: NSApp)
+        ])
+
+        // Sessions (File)
+        var sessionItems: [NSMenuItem] = [
+            item("New Tab", #selector(MWC.newTab(_:)), "t", target: c),
+            item("New Space from Folder…", #selector(MWC.newSpace(_:)), "n", [.command, .shift], target: c),
+            .separator(),
+            item("Rename Tab…", #selector(MWC.renameActiveTab(_:)), "r", [.command, .shift], target: c),
+            item("Close", #selector(MWC.closeActiveTab(_:)), "w", target: c),
+            item("Reopen Closed Tab", #selector(MWC.reopenClosedTab(_:)), "t", [.command, .shift], target: c),
+            .separator(),
+            item("Split Right", #selector(MWC.splitHorizontal(_:)), "d", target: c),
+            item("Split Down", #selector(MWC.splitVertical(_:)), "d", [.command, .shift], target: c),
+            item("Previous Split", #selector(MWC.focusPrevSplit(_:)), "[", target: c),
+            item("Next Split", #selector(MWC.focusNextSplit(_:)), "]", target: c),
+            .separator(),
+            item("Previous Tab", #selector(MWC.selectPrevTab(_:)), "[", [.command, .shift], target: c),
+            item("Next Tab", #selector(MWC.selectNextTab(_:)), "]", [.command, .shift], target: c)
+        ]
         for n in 1...9 {
-            let item = makeItem("Tab \(n)", action: #selector(MainWindowController.selectTabByNumber(_:)), key: "\(n)", target: controller)
-            item.tag = n
-            shellMenu.addItem(item)
+            sessionItems.append(item("Tab \(n)", #selector(MWC.selectTabByNumber(_:)), "\(n)", target: c, tag: n))
         }
-        shellMenu.addItem(.separator())
-        shellMenu.addItem(makeItem("Omnibar…", action: #selector(MainWindowController.toggleOmnibar(_:)), key: "l", target: controller))
-        shellMenu.addItem(makeItem("Prompt Composer…", action: #selector(MainWindowController.toggleComposer(_:)), key: "e", target: controller))
-        shellItem.submenu = shellMenu
-        mainMenu.addItem(shellItem)
+        sessionItems += [
+            .separator(),
+            item("Omnibar…", #selector(MWC.toggleOmnibar(_:)), "l", target: c),
+            item("Prompt Composer…", #selector(MWC.toggleComposer(_:)), "e", target: c)
+        ]
+        _ = submenu("Sessions", sessionItems)
 
-        // Edit Menu (routes via FirstResponder to TerminalSurfaceView / NSTextView)
-        let editItem = NSMenuItem()
-        let editMenu = NSMenu(title: "Edit")
-        editMenu.addItem(makeItem("Copy", action: #selector(NSText.copy(_:)), key: "c"))
-        editMenu.addItem(makeItem("Paste", action: #selector(NSText.paste(_:)), key: "v"))
-        editMenu.addItem(makeItem("Select All", action: #selector(NSText.selectAll(_:)), key: "a"))
-        editItem.submenu = editMenu
-        mainMenu.addItem(editItem)
+        // Edit — nil target: routed through the responder chain
+        _ = submenu("Edit", [
+            item("Undo", Selector(("undo:")), "z"),
+            item("Redo", Selector(("redo:")), "z", [.command, .shift]),
+            .separator(),
+            item("Cut", #selector(NSText.cut(_:)), "x"),
+            item("Copy", #selector(NSText.copy(_:)), "c"),
+            item("Paste", #selector(NSText.paste(_:)), "v"),
+            item("Select All", #selector(NSText.selectAll(_:)), "a")
+        ])
 
-        // View Menu
-        let viewItem = NSMenuItem()
-        let viewMenu = NSMenu(title: "View")
-        viewMenu.addItem(makeItem("Toggle Sidebar", action: #selector(MainWindowController.toggleSidebar(_:)), key: "b", target: controller))
-        viewMenu.addItem(makeItem("Toggle Review Inspector", action: #selector(MainWindowController.toggleInspector(_:)), key: "\\", target: controller))
-        viewItem.submenu = viewMenu
-        mainMenu.addItem(viewItem)
+        // View
+        _ = submenu("View", [
+            item("Toggle Sidebar", #selector(MWC.toggleSidebar(_:)), "b", target: c),
+            item("Toggle Review Inspector", #selector(MWC.toggleInspector(_:)), "\\", target: c),
+            .separator(),
+            item("Bigger Text", #selector(MWC.increaseFontSize(_:)), "=", target: c),
+            item("Smaller Text", #selector(MWC.decreaseFontSize(_:)), "-", target: c),
+            item("Actual Size", #selector(MWC.resetFontSize(_:)), "0", target: c),
+            .separator(),
+            item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control])
+        ])
 
-        NSApp.mainMenu = mainMenu
+        // Window
+        let windowMenu = submenu("Window", [
+            item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
+            item("Zoom", #selector(NSWindow.performZoom(_:))),
+            .separator(),
+            item("Bring All to Front", #selector(NSApplication.arrangeInFront(_:)), target: NSApp)
+        ])
+        NSApp.windowsMenu = windowMenu
+
+        // Help
+        let helpMenu = submenu("Help", [
+            item("Arcty on GitHub", #selector(MWC.openProjectPage(_:)), target: c)
+        ])
+        NSApp.helpMenu = helpMenu
+
+        return mainMenu
     }
 }
 

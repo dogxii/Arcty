@@ -11,6 +11,9 @@ public struct SidebarView: View {
     public var onNewTab: () -> Void
     public var onCreateSpace: () -> Void
     public var onRenameSpace: (String) -> Void
+    public var onDeleteSpace: (String) -> Void
+    public var onRenameTab: (String) -> Void
+    public var onCloseTab: (String) -> Void
     public var onSaveBlueprint: (String) -> Void
     public var onCreateWorktree: (String) -> Void
     public var onRemoveWorktree: (String, GitWorktreeInfo) -> Void
@@ -29,6 +32,9 @@ public struct SidebarView: View {
         onNewTab: @escaping () -> Void,
         onCreateSpace: @escaping () -> Void,
         onRenameSpace: @escaping (String) -> Void = { _ in },
+        onDeleteSpace: @escaping (String) -> Void = { _ in },
+        onRenameTab: @escaping (String) -> Void = { _ in },
+        onCloseTab: @escaping (String) -> Void = { _ in },
         onSaveBlueprint: @escaping (String) -> Void = { _ in },
         onCreateWorktree: @escaping (String) -> Void = { _ in },
         onRemoveWorktree: @escaping (String, GitWorktreeInfo) -> Void = { _, _ in },
@@ -39,6 +45,9 @@ public struct SidebarView: View {
         self.onNewTab = onNewTab
         self.onCreateSpace = onCreateSpace
         self.onRenameSpace = onRenameSpace
+        self.onDeleteSpace = onDeleteSpace
+        self.onRenameTab = onRenameTab
+        self.onCloseTab = onCloseTab
         self.onSaveBlueprint = onSaveBlueprint
         self.onCreateWorktree = onCreateWorktree
         self.onRemoveWorktree = onRemoveWorktree
@@ -95,8 +104,8 @@ public struct SidebarView: View {
                                 }
                                 if store.state.spaces.count > 1 {
                                     Divider()
-                                    Button("Delete Space", role: .destructive) {
-                                        store.deleteSpace(spaceID: space.id)
+                                    Button("Delete Space…", role: .destructive) {
+                                        onDeleteSpace(space.id)
                                     }
                                 }
                             }
@@ -298,6 +307,8 @@ public struct SidebarView: View {
                 tab: tab,
                 store: store,
                 palette: p,
+                onRename: { onRenameTab(tab.id) },
+                onClose: { onCloseTab(tab.id) },
                 onSaveBlueprint: { onSaveBlueprint(tab.id) }
             )
             .opacity(draggedTabID == tab.id ? 0.45 : 1.0)
@@ -514,6 +525,8 @@ private struct SidebarTabRow: View {
     let tab: WorkspaceTab
     @ObservedObject var store: WorkspaceStore
     let palette: ThemeEngine.Palette
+    var onRename: () -> Void
+    var onClose: () -> Void
     var onSaveBlueprint: () -> Void
 
     @State private var isHovered = false
@@ -523,8 +536,7 @@ private struct SidebarTabRow: View {
     }
 
     private var primaryPane: PaneMetadata? {
-        guard let firstID = tab.rootNode.allTerminalPaneIDs.first else { return nil }
-        return store.state.panes[firstID]
+        store.primaryPane(of: tab)
     }
 
     private var splitCount: Int {
@@ -532,15 +544,17 @@ private struct SidebarTabRow: View {
     }
 
     private var displayTitle: String {
-        if let pane = primaryPane {
-            let home = FileManager.default.homeDirectoryForCurrentUser.path
-            if pane.cwd == home { return "~" }
-            let folder = URL(fileURLWithPath: pane.cwd).lastPathComponent
-            if !folder.isEmpty && folder != "/" {
-                return folder
-            }
-        }
-        return tab.title
+        store.displayTitle(for: tab)
+    }
+
+    /// Second line: git branch and, for plain shells, the job currently running (e.g. "npm").
+    private var subtitle: String? {
+        guard let pane = primaryPane else { return nil }
+        var parts: [String] = []
+        if let branch = pane.gitBranch, !branch.isEmpty { parts.append(branch) }
+        if pane.agentCLI == .none, let job = pane.runningCommand { parts.append(job) }
+        if tab.customTitle != nil { parts.insert(WorkspaceStore.folderLabel(for: pane.cwd), at: 0) }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     var body: some View {
@@ -570,8 +584,8 @@ private struct SidebarTabRow: View {
                     }
                 }
 
-                if let branch = primaryPane?.gitBranch, !branch.isEmpty {
-                    Text(branch)
+                if let subtitle {
+                    Text(subtitle)
                         .font(.system(size: 10, design: .monospaced))
                         .foregroundColor(palette.textMuted.swiftUIColor)
                         .lineLimit(1)
@@ -604,12 +618,7 @@ private struct SidebarTabRow: View {
                 .buttonStyle(.plain)
 
                 if !tab.isPinned {
-                    Button {
-                        for paneID in tab.rootNode.allTerminalPaneIDs {
-                            TabSleepingController.shared.detachSurface(for: paneID)
-                        }
-                        store.closeTab(tab.id)
-                    } label: {
+                    Button(action: onClose) {
                         Image(systemName: "xmark")
                             .font(.system(size: 10))
                             .foregroundColor(palette.textMuted.swiftUIColor)
@@ -630,10 +639,13 @@ private struct SidebarTabRow: View {
         .onTapGesture {
             store.selectTab(tab.id)
         }
+        .simultaneousGesture(TapGesture(count: 2).onEnded { onRename() })
         .onHover { hovering in
             isHovered = hovering
         }
+        .help("Double-click to rename")
         .contextMenu {
+            Button("Rename Tab…", action: onRename)
             Button(tab.isPinned ? "Unpin Tab" : "Pin Tab") {
                 store.togglePin(tabID: tab.id)
             }
@@ -643,15 +655,8 @@ private struct SidebarTabRow: View {
             Button("Save Layout as Blueprint…") {
                 onSaveBlueprint()
             }
-            if !tab.isPinned {
-                Divider()
-                Button("Close Tab", role: .destructive) {
-                    for paneID in tab.rootNode.allTerminalPaneIDs {
-                        TabSleepingController.shared.detachSurface(for: paneID)
-                    }
-                    store.closeTab(tab.id)
-                }
-            }
+            Divider()
+            Button("Close Tab", role: .destructive, action: onClose)
         }
     }
 

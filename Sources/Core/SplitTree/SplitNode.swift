@@ -80,6 +80,17 @@ public indirect enum SplitNode: Codable, Equatable, Sendable {
         }
     }
 
+    public func leafID(forPaneID paneID: String) -> String? {
+        switch self {
+        case .leaf(let id, .terminal(let candidate)):
+            return candidate == paneID ? id : nil
+        case .leaf:
+            return nil
+        case .split(_, _, _, let first, let second):
+            return first.leafID(forPaneID: paneID) ?? second.leafID(forPaneID: paneID)
+        }
+    }
+
     public func splitting(
         leafID: String,
         axis: SplitAxis,

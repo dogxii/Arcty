@@ -43,7 +43,7 @@ public final class ThemeEngine: ObservableObject {
 
         public static func derive(bg: NSColor, fg: NSColor, accent: NSColor) -> Palette {
             let srgbBg = bg.usingColorSpace(.sRGB) ?? bg
-            let luminance = 0.2126 * srgbBg.redComponent + 0.7152 * srgbBg.greenComponent + 0.722 * srgbBg.blueComponent
+            let luminance = 0.2126 * srgbBg.redComponent + 0.7152 * srgbBg.greenComponent + 0.0722 * srgbBg.blueComponent
             let isDark = luminance < 0.55
 
             let surfaceBase = isDark

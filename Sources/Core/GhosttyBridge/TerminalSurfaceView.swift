@@ -169,6 +169,35 @@ public final class TerminalSurfaceView: NSView {
         }
     }
 
+    /// Runs a Ghostty keybinding action (e.g. "increase_font_size:1") on this surface.
+    @discardableResult
+    public func performBindingAction(_ action: String) -> Bool {
+        guard let surface else { return false }
+        return action.withCString { ptr in
+            ghostty_surface_binding_action(surface, ptr, UInt(action.utf8.count))
+        }
+    }
+
+    /// Presses Return as a real key event, so Ghostty encodes it for the running program
+    /// (kitty keyboard protocol etc.) exactly as if the user hit Enter.
+    public func sendReturnKey() {
+        guard let surface else {
+            ZmxSessionManager.shared.sendText("\r", to: sessionName)
+            return
+        }
+        var keyEv = ghostty_input_key_s()
+        keyEv.keycode = 0x24 // kVK_Return
+        keyEv.mods = GHOSTTY_MODS_NONE
+        keyEv.consumed_mods = GHOSTTY_MODS_NONE
+        keyEv.unshifted_codepoint = 0x0D
+        keyEv.composing = false
+        keyEv.text = nil
+        keyEv.action = GHOSTTY_ACTION_PRESS
+        _ = ghostty_surface_key(surface, keyEv)
+        keyEv.action = GHOSTTY_ACTION_RELEASE
+        _ = ghostty_surface_key(surface, keyEv)
+    }
+
     func handleSurfaceClosed() {
         if let existing = surface {
             ghostty_surface_free(existing)
@@ -484,6 +513,13 @@ public final class TerminalSurfaceView: NSView {
 
     public override func mouseDragged(with event: NSEvent) {
         mouseMoved(with: event)
+    }
+
+    public override func mouseExited(with event: NSEvent) {
+        // Tell Ghostty the pointer left so link hover underlines and the hovered URL are cleared.
+        guard let surface else { return }
+        ghostty_surface_mouse_pos(surface, -1, -1, Self.ghosttyMods(event.modifierFlags))
+        hoveredLinkURL = nil
     }
 
     public override func scrollWheel(with event: NSEvent) {

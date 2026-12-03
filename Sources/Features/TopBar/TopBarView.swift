@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 @MainActor
@@ -46,6 +47,13 @@ public struct TopBarView: View {
 
     private var activePane: PaneMetadata? {
         store.focusedTerminalPane()
+    }
+
+    /// Dev-server ports opened by any pane of the active tab.
+    private var activeTabPorts: [Int] {
+        guard let tab = store.activeTab else { return [] }
+        let ports = tab.rootNode.allTerminalPaneIDs.flatMap { store.state.panes[$0]?.listeningPorts ?? [] }
+        return Array(Set(ports)).sorted()
     }
 
     private var activeFolderLabel: String {
@@ -133,6 +141,10 @@ public struct TopBarView: View {
                         .background(p.accent.swiftUIColor.opacity(0.14))
                         .cornerRadius(4)
                     }
+
+                    ForEach(activeTabPorts.prefix(4), id: \.self) { port in
+                        PortPill(port: port, palette: p)
+                    }
                 }
 
                 Spacer(minLength: 12)
@@ -202,5 +214,49 @@ private struct TopBarIconButton: View {
         .buttonStyle(.plain)
         .help(helpText)
         .onHover { hovered = $0 }
+    }
+}
+
+/// `● :5173` — click opens http://localhost:<port>; right-click to copy the URL or stop the server.
+private struct PortPill: View {
+    let port: Int
+    let palette: ThemeEngine.Palette
+    @State private var hovered = false
+
+    private var url: URL? { URL.localhost(port: port) }
+
+    var body: some View {
+        Button {
+            if let url { NSWorkspace.shared.open(url) }
+        } label: {
+            HStack(spacing: 4) {
+                Circle()
+                    .fill(palette.greenRunning.swiftUIColor)
+                    .frame(width: 5, height: 5)
+                Text(verbatim: ":\(port)")
+                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+            }
+            .foregroundColor(hovered ? palette.textPrimary.swiftUIColor : palette.textSecondary.swiftUIColor)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(palette.surfaceHover.swiftUIColor.opacity(hovered ? 1 : 0.7))
+            .cornerRadius(4)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .help("Open http://localhost:\(port) · Right-click for more")
+        .contextMenu {
+            Button("Open in Browser") {
+                if let url { NSWorkspace.shared.open(url) }
+            }
+            Button("Copy URL") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString("http://localhost:\(port)", forType: .string)
+            }
+            Divider()
+            Button("Stop Server on :\(port)", role: .destructive) {
+                PortSniffer.stopListener(onPort: port)
+            }
+        }
     }
 }
