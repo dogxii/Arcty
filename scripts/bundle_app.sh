@@ -25,6 +25,8 @@ mkdir -p "$APP_BUNDLE/Contents/Resources"
 
 cp "$BIN_PATH" "$APP_BUNDLE/Contents/MacOS/${APP_NAME}"
 
+cp "$ROOT_DIR/Resources/AppIcon.icns" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
+
 if [ -d "$ROOT_DIR/.build-deps/ghostty-1.4.0/zig-out/share/ghostty" ]; then
     cp -R "$ROOT_DIR/.build-deps/ghostty-1.4.0/zig-out/share/ghostty" "$APP_BUNDLE/Contents/Resources/ghostty"
 fi
@@ -48,6 +50,8 @@ cat > "$APP_BUNDLE/Contents/Info.plist" << 'EOF'
     <string>en</string>
     <key>CFBundleExecutable</key>
     <string>Arcty</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>dev.arcty.terminal</string>
     <key>CFBundleInfoDictionaryVersion</key>
@@ -62,6 +66,8 @@ cat > "$APP_BUNDLE/Contents/Info.plist" << 'EOF'
     <string>1</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
+    <key>NSHumanReadableCopyright</key>
+    <string>Arcty — a calm home for your terminal agents.</string>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSSupportsAutomaticGraphicsSwitching</key>

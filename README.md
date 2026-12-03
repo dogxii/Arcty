@@ -1,3 +1,5 @@
+<p align="center"><img src="Resources/AppIcon.png" width="128" alt="Arcty icon"></p>
+
 # Arcty
 
 ![Status: Alpha](https://img.shields.io/badge/status-alpha-orange)
@@ -79,6 +81,8 @@ open build/Arcty.app
 ```
 
 Development: `ARCTY_PROFILE=dev` keeps state (`~/Library/Application Support/Arcty-dev`) and zmx sessions (`arctydev-*`) separate from your everyday Arcty, e.g. `open --env ARCTY_PROFILE=dev build/Arcty.app`. To exercise agent tracking without spending API usage, run the fake agent in a pane: `PATH="$PWD/scripts/dev/bin:$PATH" claude "Fix login bug" 10 ask`.
+
+Design: UI tokens follow [PawKit](https://ui.dogxi.me): neutral gray steps instead of borders, one blue accent, green / orange / red only for status, system sans for UI and monospace only for code. Shared fonts, motion and control styles live in `Sources/Theme/DesignSystem.swift`; colors in `Sources/Theme/ThemeEngine.swift`. The app icon is drawn in code: `./scripts/icon/build_icns.sh` regenerates `Resources/AppIcon.icns` (pass `b` or `c` for the alternate concepts).
 
 ## License
 

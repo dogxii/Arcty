@@ -64,6 +64,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
     }
 
+    @objc func showAbout(_ sender: Any?) {
+        let credits = NSMutableAttributedString(
+            string: "Built on libghostty and zmx.\n",
+            attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor]
+        )
+        credits.append(NSAttributedString(
+            string: "github.com/dogxii/Arcty",
+            attributes: [.font: NSFont.systemFont(ofSize: 11), .link: URL(string: "https://github.com/dogxii/Arcty")!]
+        ))
+        let centered = NSMutableParagraphStyle()
+        centered.alignment = .center
+        credits.addAttribute(.paragraphStyle, value: centered, range: NSRange(location: 0, length: credits.length))
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         true
     }
@@ -138,7 +154,7 @@ enum MainMenuBuilder {
 
         // App
         _ = submenu("Arcty", [
-            item("About Arcty", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), target: NSApp),
+            item("About Arcty", #selector(AppDelegate.showAbout(_:)), target: NSApp.delegate),
             .separator(),
             item("Open Ghostty Config…", #selector(MWC.openGhosttyConfig(_:)), ",", target: c),
             item("Reload Ghostty Config", #selector(MWC.reloadGhosttyConfig(_:)), ",", [.command, .shift], target: c),
