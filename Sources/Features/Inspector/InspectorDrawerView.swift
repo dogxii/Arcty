@@ -20,6 +20,7 @@ public struct InspectorDrawerView: View {
     @State private var repoSnapshot: GitInspectorService.RepoSnapshot?
     @State private var selectedDiffFile: String?
     @State private var diffLines: [DiffLine] = []
+    @State private var diffLoaded = false
     @State private var selectionStartLine: Int?
     @State private var selectionEndLine: Int?
     @State private var filesListExpanded: Bool = true
@@ -108,6 +109,15 @@ public struct InspectorDrawerView: View {
             refreshCurrentTab()
         }
         .onChange(of: activeCwd) { _, _ in refreshCurrentTab() }
+        // Agents edit files behind our back: keep the review list live while the app is in front.
+        .onReceive(Timer.publish(every: 3, on: .main, in: .common).autoconnect()) { _ in
+            guard NSApp.isActive, activeTab != .preview else { return }
+            refreshCurrentTab()
+        }
+        // ...and catch up immediately when the user switches back to Arcty.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refreshCurrentTab()
+        }
         .onChange(of: store.activePreviewURL) { _, newURL in
             if let newURL {
                 previewURL = newURL
@@ -149,7 +159,7 @@ public struct InspectorDrawerView: View {
                         .font(.system(size: 10, design: .monospaced))
                         .foregroundColor(p.accent.swiftUIColor)
                     }
-                    Text("\(snap.files.count)")
+                    Text(verbatim: snap.files.count == 1 ? "1 file" : "\(snap.files.count) files")
                         .font(.system(size: 10, design: .monospaced))
                         .foregroundColor(p.textMuted.swiftUIColor)
                 }
@@ -168,6 +178,7 @@ public struct InspectorDrawerView: View {
                                 ForEach(snap.files) { file in
                                     let isSelected = selectedDiffFile == file.path
                                     Button {
+                                        if selectedDiffFile != file.path { diffLoaded = false }
                                         selectedDiffFile = file.path
                                         selectionStartLine = nil
                                         selectionEndLine = nil
@@ -178,10 +189,19 @@ public struct InspectorDrawerView: View {
                                                 .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                                                 .foregroundColor(statusColor(file.status, palette: p))
                                                 .frame(width: 18, alignment: .leading)
-                                            Text(URL(fileURLWithPath: file.path).lastPathComponent)
+                                            Text((file.path as NSString).lastPathComponent)
                                                 .font(.system(size: 11, weight: isSelected ? .semibold : .regular, design: .monospaced))
                                                 .foregroundColor(isSelected ? p.textPrimary.swiftUIColor : p.textSecondary.swiftUIColor)
                                                 .lineLimit(1)
+                                                .layoutPriority(1)
+                                            let dir = (file.path as NSString).deletingLastPathComponent
+                                            if !dir.isEmpty {
+                                                Text(dir)
+                                                    .font(.system(size: 9.5, design: .monospaced))
+                                                    .foregroundColor(p.textMuted.swiftUIColor)
+                                                    .lineLimit(1)
+                                                    .truncationMode(.head)
+                                            }
                                             Spacer(minLength: 4)
                                             if file.additions > 0 {
                                                 Text(verbatim: "+\(file.additions)")
@@ -201,18 +221,35 @@ public struct InspectorDrawerView: View {
                                         .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
+                                    .help(file.path)
+                                    .contextMenu {
+                                        Button("Send @\(file.path)") { injectWithToast("@\(file.path) ") }
+                                        Button("Open Preview") {
+                                            previewURL = URL(fileURLWithPath: snap.repoRoot).appendingPathComponent(file.path)
+                                            activeTab = .preview
+                                        }
+                                        Button("Reveal in Finder") {
+                                            NSWorkspace.shared.activateFileViewerSelecting(
+                                                [URL(fileURLWithPath: snap.repoRoot).appendingPathComponent(file.path)]
+                                            )
+                                        }
+                                    }
                                 }
                             }
                             .padding(.horizontal, 6)
                             .padding(.vertical, 6)
                         }
-                        .frame(maxHeight: 164)
+                        // Hug the rows when there are few files instead of reserving a fixed block.
+                        .frame(height: min(CGFloat(snap.files.count) * 24 + 12, 180))
 
                         Rectangle().fill(p.hairlineBorder.swiftUIColor).frame(height: 1)
                     }
 
                     // Virtualized Full-Width Hunk Diff Lines — click any line to inject `@file#L<n>` into active CLI!
                     ZStack(alignment: .bottom) {
+                        if diffLines.isEmpty, selectedDiffFile != nil, diffLoaded {
+                            emptyState("Binary file or no textual changes", icon: "doc", palette: p)
+                        } else {
                         GeometryReader { geo in
                             ScrollView([.vertical, .horizontal], showsIndicators: false) {
                                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -223,6 +260,7 @@ public struct InspectorDrawerView: View {
                                 .frame(minWidth: geo.size.width, minHeight: geo.size.height, alignment: .topLeading)
                                 .padding(.vertical, 6)
                             }
+                        }
                         }
 
                         if let toast = toastMessage {
@@ -307,17 +345,22 @@ public struct InspectorDrawerView: View {
             }
         }()
 
-        return HStack(spacing: 6) {
+        return HStack(spacing: 5) {
             Rectangle()
                 .fill(isLineSelected ? p.accent.swiftUIColor : Color.clear)
                 .frame(width: 2)
 
-            Text(lineNum.map(String.init) ?? "")
+            Text(verbatim: lineNum.map(String.init) ?? "")
                 .font(.system(size: 10, design: .monospaced))
                 .foregroundColor(isLineSelected ? p.accent.swiftUIColor : p.textMuted.swiftUIColor)
                 .frame(width: 32, alignment: .trailing)
 
-            Text(prefix + line.text)
+            Text(verbatim: prefix)
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundColor(fg.opacity(0.8))
+                .frame(width: 8)
+
+            Text(verbatim: line.text.isEmpty ? " " : line.text)
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundColor(fg)
                 .fixedSize(horizontal: true, vertical: false)
@@ -454,16 +497,18 @@ public struct InspectorDrawerView: View {
             let snap = GitInspectorService.loadRepoSnapshot(at: cwd)
             let artifacts = Self.scanRecentArtifacts(cwd: cwd)
             DispatchQueue.main.async {
-                self.repoSnapshot = snap
-                self.discoveredArtifacts = artifacts
+                guard cwd == self.activeCwd else { return }
+                if self.repoSnapshot != snap { self.repoSnapshot = snap }
+                if self.discoveredArtifacts != artifacts { self.discoveredArtifacts = artifacts }
                 if let snap, let first = snap.files.first {
                     if self.selectedDiffFile == nil || !snap.files.contains(where: { $0.path == self.selectedDiffFile }) {
+                        self.diffLoaded = false
                         self.selectedDiffFile = first.path
                     }
                     if let target = self.selectedDiffFile {
                         self.loadDiff(repoRoot: snap.repoRoot, path: target)
                     }
-                } else {
+                } else if !self.diffLines.isEmpty {
                     self.diffLines = []
                 }
             }
@@ -474,7 +519,10 @@ public struct InspectorDrawerView: View {
         DispatchQueue.global(qos: .userInitiated).async {
             let lines = GitInspectorService.loadFileDiffLines(repoRoot: repoRoot, relativePath: path)
             DispatchQueue.main.async {
-                self.diffLines = lines
+                // Ignore late results for a file the user already clicked away from.
+                guard self.selectedDiffFile == path else { return }
+                if self.diffLines != lines { self.diffLines = lines }
+                self.diffLoaded = true
             }
         }
     }
