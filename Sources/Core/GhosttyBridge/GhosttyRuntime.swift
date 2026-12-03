@@ -566,9 +566,13 @@ public final class GhosttyRuntime {
         if FileManager.default.fileExists(atPath: candidatePath, isDirectory: &isDir) {
             // Files and folders both open in the Inspector's Files tab: a folder of screenshots
             // shows as a grid there instead of another Finder window.
+            // (the window's onOpenLocalFile does the reveal and shows the inspector)
             let fileURL = URL(fileURLWithPath: candidatePath)
-            WorkspaceStore.shared.revealInFiles(fileURL)
-            GhosttyRuntime.shared.onOpenLocalFile?(fileURL, nil)
+            if let open = GhosttyRuntime.shared.onOpenLocalFile {
+                open(fileURL, nil)
+            } else {
+                WorkspaceStore.shared.revealInFiles(fileURL)
+            }
             return true
         }
         return false

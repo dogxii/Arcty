@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import Quartz
 import SwiftUI
 
 /// Main macOS window orchestrating Arcty's opencode-rune × Arc layout:
@@ -226,7 +227,10 @@ public final class MainWindowController: NSWindowController {
             queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.focusActiveTerminal()
+                // Back from Quick Look (or another app) while browsing Files: stay in the tree,
+                // so Space → look → ↓ keeps moving through files instead of typing into a shell.
+                guard let self, !self.focusIsInInspector else { return }
+                self.focusActiveTerminal()
             }
         }
 
@@ -363,11 +367,24 @@ public final class MainWindowController: NSWindowController {
             inspectorHost?.isHidden = false
             rightDivider.isHidden = false
         } else {
+            // Closing it while the file tree has focus would leave keys going nowhere.
+            let hadFocus = focusIsInInspector
             inspectorHost?.removeFromSuperview()
             inspectorHost = nil
             rightDivider.isHidden = true
+            if hadFocus { focusActiveTerminal() }
         }
     }
+
+    private var focusIsInInspector: Bool {
+        guard let host = inspectorHost, let responder = window?.firstResponder as? NSView else { return false }
+        return responder.isDescendant(of: host)
+    }
+
+    // Quick Look panel: the window controls it, so the Files tab's previews have a proper owner.
+    public override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { true }
+    public override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) { panel.dataSource = QuickLook.shared }
+    public override func endPreviewPanelControl(_ panel: QLPreviewPanel!) { panel.dataSource = nil }
 
     /// Tints the chrome with the active space's color; animates when switching spaces.
     private func updateSpaceTint() {

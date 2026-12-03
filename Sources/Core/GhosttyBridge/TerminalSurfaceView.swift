@@ -277,21 +277,26 @@ public final class TerminalSurfaceView: NSView {
 
     // MARK: - Accessibility
 
-    // VoiceOver reads the pane as a text area: the visible screen, and the selection. Read only
-    // when an assistive app asks, so it costs nothing otherwise.
+    // VoiceOver reads the pane as a text area: the visible screen, and the selection.
+    //
+    // Only while VoiceOver is on. A text area exposing the screen is also what input methods and
+    // macOS text prediction look for: with Pinyin active they treated the terminal as a text field,
+    // offered "completions" lifted from the screen, and took over Return and Delete to accept or
+    // edit them — characters doubled and keys seemed dead. Everyone else gets a plain view.
+    private var exposesText: Bool { NSWorkspace.shared.isVoiceOverEnabled }
 
-    public override func isAccessibilityElement() -> Bool { true }
-    public override func accessibilityRole() -> NSAccessibility.Role? { .textArea }
-    public override func accessibilityRoleDescription() -> String? { "terminal" }
+    public override func isAccessibilityElement() -> Bool { exposesText }
+    public override func accessibilityRole() -> NSAccessibility.Role? { exposesText ? .textArea : super.accessibilityRole() }
+    public override func accessibilityRoleDescription() -> String? { exposesText ? "terminal" : super.accessibilityRoleDescription() }
 
     public override func accessibilityLabel() -> String? {
         WorkspaceStore.shared.state.panes[paneID].map { "Terminal, \($0.displayName)" } ?? "Terminal"
     }
 
-    public override func accessibilityValue() -> Any? { visibleText() ?? "" }
+    public override func accessibilityValue() -> Any? { exposesText ? (visibleText() ?? "") : nil }
 
     public override func accessibilitySelectedText() -> String? {
-        guard let surface, ghostty_surface_has_selection(surface) else { return nil }
+        guard exposesText, let surface, ghostty_surface_has_selection(surface) else { return nil }
         var text = ghostty_text_s()
         guard ghostty_surface_read_selection(surface, &text) else { return nil }
         defer { ghostty_surface_free_text(surface, &text) }
@@ -299,7 +304,8 @@ public final class TerminalSurfaceView: NSView {
     }
 
     public override func accessibilityNumberOfCharacters() -> Int {
-        (visibleText() as NSString?)?.length ?? 0
+        guard exposesText else { return 0 }
+        return (visibleText() as NSString?)?.length ?? 0
     }
 
     /// The text on screen now (not the scrollback), lines trimmed.
