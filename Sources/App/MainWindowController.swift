@@ -148,6 +148,14 @@ public final class MainWindowController: NSWindowController {
             self.store.setFocusedLeaf(leafID, in: tabID)
             self.focusActiveTerminal()
         }
+        splitContainer.onRenameLeaf = { [weak self] leafID in
+            self?.promptRenamePane(leafID: leafID)
+        }
+        splitContainer.onCloseLeaf = { [weak self] leafID in
+            guard let self, let tabID = self.store.state.activeTabID else { return }
+            self.store.setFocusedLeaf(leafID, in: tabID)
+            self.closeActiveTab()
+        }
 
         // Draggable Left Sidebar Divider (added above sidebar & center so its 9px hit strip catches pointer cleanly!)
         leftDivider.onDrag = { [weak self] _, point in
@@ -205,6 +213,16 @@ public final class MainWindowController: NSWindowController {
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.focusActiveTerminal()
+            }
+        }
+
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.markVisiblePanesSeen()
             }
         }
 
@@ -354,6 +372,10 @@ public final class MainWindowController: NSWindowController {
             layoutZones()
         }
 
+        updatePaneHeaders()
+        updateDockBadge()
+        markVisiblePanesSeen()
+
         let tab = store.activeTab
         let key = RenderKey(tabID: tab?.id, root: tab?.rootNode, focusedLeafID: tab?.focusedLeafID)
         guard key != lastRenderKey else { return }
@@ -401,10 +423,96 @@ public final class MainWindowController: NSWindowController {
             }
         }
 
+        updatePaneHeaders()
         layoutZones()
         if moveFocus {
             focusActiveTerminal()
         }
+    }
+
+    // MARK: - Pane identity & attention
+
+    private func updatePaneHeaders() {
+        guard let tab = store.activeTab else { return }
+        let names = store.paneNames(in: tab)
+        var infos: [String: PaneHeaderInfo] = [:]
+        for leafID in tab.rootNode.allLeafIDs {
+            guard case .terminal(let paneID) = tab.rootNode.content(forLeafID: leafID),
+                  let pane = store.state.panes[paneID] else { continue }
+            infos[leafID] = Self.headerInfo(for: pane, name: names[paneID] ?? pane.displayName)
+        }
+        splitContainer.updateHeaders(infos)
+    }
+
+    private static func headerInfo(for pane: PaneMetadata, name: String) -> PaneHeaderInfo {
+        let folder = WorkspaceStore.folderLabel(for: pane.cwd)
+        var detail: String?
+        switch pane.activity {
+        case .waiting: detail = "Needs input"
+        case .finished: detail = "Done"
+        default: break
+        }
+        if let topic = pane.agentTopic {
+            detail = detail.map { "\($0) · \(topic)" } ?? topic
+        }
+        // When the folder already is the name, don't repeat it on the right.
+        var location: [String] = name == folder ? [] : [folder]
+        if let branch = pane.gitBranch, !branch.isEmpty { location.append(branch) }
+        if let port = pane.listeningPorts.first {
+            location.append(pane.listeningPorts.count > 1 ? ":\(port) +\(pane.listeningPorts.count - 1)" : ":\(port)")
+        }
+        return PaneHeaderInfo(activity: pane.activity, name: name, detail: detail, location: location.joined(separator: " · "))
+    }
+
+    /// Panes on screen while Arcty is frontmost count as seen: drop their "finished" badge and
+    /// the notification that announced it.
+    private func markVisiblePanesSeen() {
+        guard NSApp.isActive, let window, window.isVisible, !window.isMiniaturized else { return }
+        let visible = store.visiblePaneIDs
+        let flagged = visible.filter { store.state.panes[$0]?.needsAttention == true }
+        guard !flagged.isEmpty else { return }
+        // Defer: this runs inside a state publish.
+        DispatchQueue.main.async { [weak self] in
+            self?.store.clearAttention(for: flagged)
+            flagged.forEach(AgentProcessMonitor.withdrawNotification(for:))
+        }
+    }
+
+    /// Dock badge = number of panes that need the user (waiting for input or finished unseen).
+    private func updateDockBadge() {
+        let count = store.state.panes.values.filter { $0.activity == .waiting || $0.activity == .finished }.count
+        let label = count > 0 ? "\(count)" : nil
+        if NSApp.dockTile.badgeLabel != label {
+            NSApp.dockTile.badgeLabel = label
+        }
+    }
+
+    private func promptRenamePane(leafID: String) {
+        guard let window, let tab = store.activeTab,
+              case .terminal(let paneID) = tab.rootNode.content(forLeafID: leafID),
+              let pane = store.state.panes[paneID] else { return }
+        let alert = NSAlert()
+        alert.messageText = "Rename Pane"
+        alert.informativeText = "Shown in the pane's title bar and the sidebar. Leave empty to use the automatic name."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.stringValue = pane.customName ?? ""
+        field.placeholderString = pane.agentCLI != .none ? pane.agentCLI.displayName : WorkspaceStore.folderLabel(for: pane.cwd)
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Rename")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertFirstButtonReturn else { return }
+            Task { @MainActor in
+                self?.store.renamePane(paneID: paneID, name: field.stringValue)
+                self?.focusActiveTerminal()
+            }
+        }
+    }
+
+    @objc public func renameFocusedPane(_ sender: Any? = nil) {
+        guard let tab = store.activeTab else { return }
+        promptRenamePane(leafID: tab.focusedLeafID)
     }
 
     /// The pane's shell / command exited: close it like Ghostty does instead of leaving a dead view.
@@ -477,11 +585,8 @@ public final class MainWindowController: NSWindowController {
 
     /// Selects the tab containing a pane and focuses that pane (notification click).
     public func revealPane(_ paneID: String) {
-        guard let tab = store.state.tabs.first(where: { $0.rootNode.allTerminalPaneIDs.contains(paneID) }) else { return }
-        store.selectTab(tab.id)
-        if let leafID = tab.rootNode.leafID(forPaneID: paneID) {
-            store.setFocusedLeaf(leafID, in: tab.id)
-        }
+        if window?.isMiniaturized == true { window?.deminiaturize(nil) }
+        store.focusPane(paneID)
         window?.makeKeyAndOrderFront(nil)
     }
 
@@ -707,6 +812,7 @@ public final class MainWindowController: NSWindowController {
         case .closePane: closeActiveTab()
         case .reopenClosedTab: reopenClosedTab()
         case .renameTab: renameActiveTab()
+        case .renamePane: renameFocusedPane()
         case .saveBlueprint:
             if let tabID = store.state.activeTabID { promptSaveBlueprint(tabID) }
         case .toggleSidebar: toggleSidebar()

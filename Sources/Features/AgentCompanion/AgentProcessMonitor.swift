@@ -2,32 +2,44 @@ import AppKit
 import Foundation
 import UserNotifications
 
-/// Polls every pane (not just the visible tab) for:
-/// - which agent CLI (claude / agy / opencode / codex) runs inside its zmx session's process tree,
-/// - whether that agent is waiting for the user (approval prompts),
-/// - the git branch of its cwd,
-/// - TCP ports its processes listen on (dev servers).
+/// Tracks what every pane is doing — which agent CLI runs in it, whether that agent is working,
+/// waiting for the user or done — plus git branch, foreground job and listening ports.
 ///
-/// One `zmx list`, one `ps` and one `lsof` per tick cover all panes; the screen of a session is only
-/// read for panes that actually run an agent. When a pane the user isn't looking at starts waiting,
-/// a desktop notification is posted; clicking it jumps to that tab.
+/// Signals, from fastest to slowest:
+/// - Terminal title marks (Claude Code: ◐/◑ while working, ✳ at rest) and OSC 9;4 progress,
+///   delivered instantly by Ghostty for panes whose surface is alive.
+/// - A poll every 2 s: the process tree of each zmx session (libproc, in-process, sub-millisecond)
+///   and, for agent panes not known to be busy, the visible screen (approval prompts,
+///   "esc to interrupt").
+///
+/// State changes the user can't see (other tab, app in background) raise `needsAttention` and a
+/// desktop notification that jumps to the pane when clicked.
 @MainActor
 public final class AgentProcessMonitor {
     public static let shared = AgentProcessMonitor()
 
     private var timer: Timer?
     private var isTicking = false
-    private let interval: TimeInterval = 2.5
+    private let interval: TimeInterval = 2.0
+
+    /// zmx session name → pid of its shell. Session pids never change, so `zmx list` only runs
+    /// when a session is new or its cached pid died.
+    private var sessionPIDs: [String: pid_t] = [:]
+    private var screenSignals: [String: ScreenSignals] = [:]
+    private var workingSince: [String: Date] = [:]
+    /// Panes whose agent just posted its own desktop notification (OSC 9/777): skip ours for a bit.
+    private var agentNotifiedAt: [String: Date] = [:]
 
     private init() {}
 
     public func start() {
         guard timer == nil else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                self?.tick()
-            }
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
         }
+        timer.tolerance = 0.5 // let macOS coalesce wakeups
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
         tick()
     }
 
@@ -36,26 +48,93 @@ public final class AgentProcessMonitor {
         timer = nil
     }
 
+    // MARK: - Live signals from Ghostty
+
+    /// OSC 0/2 title change. Claude animates its mark about once a second while working; parsing
+    /// drops the animation frame so only real changes (topic, busy ↔ idle) reach the store.
+    public func titleChanged(paneID: String, raw: String) {
+        let (text, busy) = TerminalTitle.parse(raw)
+        WorkspaceStore.shared.updateRuntime(paneID: paneID) { pane in
+            if !text.isEmpty { pane.title = text }
+            pane.titleBusy = busy
+            if busy != nil { pane.agentTitle = text }
+        }
+        if busy == true {
+            screenSignals[paneID] = ScreenSignals(waiting: false, busy: true)
+        }
+        reevaluate(paneID)
+    }
+
+    /// OSC 9;4 progress report: `active` is false when the progress bar is removed.
+    public func progressChanged(paneID: String, active: Bool) {
+        WorkspaceStore.shared.updateRuntime(paneID: paneID) { $0.progressBusy = active ? true : nil }
+        reevaluate(paneID)
+    }
+
+    /// The surface went to sleep (or was closed): its title / progress flags are no longer live.
+    public func surfaceDetached(paneID: String) {
+        WorkspaceStore.shared.updateRuntime(paneID: paneID) { pane in
+            pane.titleBusy = nil
+            pane.progressBusy = nil
+        }
+    }
+
+    /// BEL from a pane: flag it if the user can't see it.
+    public func bell(paneID: String) {
+        guard !isSeen(paneID) else { return }
+        WorkspaceStore.shared.updateRuntime(paneID: paneID) { $0.needsAttention = true }
+        if !NSApp.isActive { NSApp.requestUserAttention(.informationalRequest) }
+    }
+
+    /// OSC 9 / 777 desktop notification posted by the program in a pane (Claude Code does this
+    /// in Ghostty). Shown only when the pane is out of sight, and clicking it reveals the pane.
+    public func desktopNotification(paneID: String?, title: String, body: String) {
+        if let paneID {
+            guard !isSeen(paneID) else { return }
+            agentNotifiedAt[paneID] = Date()
+            WorkspaceStore.shared.updateRuntime(paneID: paneID) { $0.needsAttention = true }
+        }
+        Self.post(identifier: paneID.map { "pane-\($0)" } ?? UUID().uuidString, title: title, body: body, paneID: paneID)
+    }
+
+    // MARK: - Polling
+
+    private struct ScreenSignals: Sendable {
+        var waiting: Bool
+        var busy: Bool
+    }
+
     private struct PaneProbe: Sendable {
         let paneID: String
         let cwd: String
         let sessionName: String
+        let cachedPID: pid_t?
+        /// The title already says the agent is working: no need to read the screen.
+        let knownBusy: Bool
     }
 
     private struct PaneReport: Sendable {
         let paneID: String
+        let sessionName: String
+        let sessionPID: pid_t?
         let branch: String?
         let agent: AgentCLI
-        let state: AgentState
         let ports: [Int]
         let runningCommand: String?
+        let screen: ScreenSignals?
     }
 
     private func tick() {
         guard !isTicking else { return }
         let store = WorkspaceStore.shared
         let probes = store.state.panes.values.map {
-            PaneProbe(paneID: $0.id, cwd: $0.cwd, sessionName: $0.zmxSessionName)
+            PaneProbe(
+                paneID: $0.id,
+                cwd: $0.cwd,
+                sessionName: $0.zmxSessionName,
+                cachedPID: sessionPIDs[$0.zmxSessionName],
+                knownBusy: $0.titleBusy == true
+            )
         }
         guard !probes.isEmpty else { return }
         isTicking = true
@@ -73,60 +152,134 @@ public final class AgentProcessMonitor {
 
     private func apply(_ reports: [PaneReport]) {
         let store = WorkspaceStore.shared
-        let visiblePaneIDs = Set(store.activeTab?.rootNode.allTerminalPaneIDs ?? [])
-        var changed = false
-
+        var live = Set<String>()
         for report in reports {
-            guard var pane = store.state.panes[report.paneID] else { continue }
-            let becameWaiting = report.state == .waitingForInput && pane.agentState != .waitingForInput
-            guard pane.gitBranch != report.branch
-                || pane.agentCLI != report.agent
-                || pane.agentState != report.state
-                || pane.listeningPorts != report.ports
-                || pane.runningCommand != report.runningCommand else { continue }
+            live.insert(report.paneID)
+            sessionPIDs[report.sessionName] = report.sessionPID
+            if let screen = report.screen {
+                screenSignals[report.paneID] = screen
+            } else if report.agent == .none {
+                screenSignals[report.paneID] = nil
+            }
+            store.updateRuntime(paneID: report.paneID) { pane in
+                pane.gitBranch = report.branch
+                pane.listeningPorts = report.ports
+                pane.runningCommand = report.runningCommand
+                if pane.agentCLI != report.agent {
+                    pane.agentCLI = report.agent
+                    if report.agent == .none {
+                        pane.titleBusy = nil
+                        pane.progressBusy = nil
+                        pane.agentTitle = nil
+                        pane.needsAttention = false
+                    }
+                }
+            }
+            reevaluate(report.paneID)
+        }
+        // Forget panes that were closed.
+        screenSignals = screenSignals.filter { live.contains($0.key) }
+        workingSince = workingSince.filter { live.contains($0.key) }
+        agentNotifiedAt = agentNotifiedAt.filter { live.contains($0.key) && Date().timeIntervalSince($0.value) < 60 }
+    }
 
-            pane.gitBranch = report.branch
-            pane.agentCLI = report.agent
-            pane.agentState = report.state
-            pane.listeningPorts = report.ports
-            pane.runningCommand = report.runningCommand
-            store.state.panes[report.paneID] = pane
-            changed = true
+    // MARK: - State machine
 
-            if becameWaiting && (!NSApp.isActive || !visiblePaneIDs.contains(pane.id)) {
-                Self.notifyWaiting(pane: pane)
+    private func resolveState(_ pane: PaneMetadata) -> AgentState {
+        guard pane.agentCLI != .none else { return .idle }
+        let screen = screenSignals[pane.id]
+        // A live title mark is authoritative; the screen is up to one poll old.
+        if pane.titleBusy == true { return .running }
+        if screen?.waiting == true { return .waitingForInput }
+        let busy = pane.titleBusy ?? pane.progressBusy ?? screen?.busy ?? false
+        return busy ? .running : .idle
+    }
+
+    private func reevaluate(_ paneID: String) {
+        let store = WorkspaceStore.shared
+        guard let pane = store.state.panes[paneID] else { return }
+        let old = pane.agentState
+        let new = resolveState(pane)
+        guard new != old else { return }
+
+        let seen = isSeen(paneID)
+        var notify: (title: String, body: String)?
+        let name = pane.customName ?? pane.agentCLI.displayName
+        let context = pane.agentTopic ?? WorkspaceStore.folderLabel(for: pane.cwd)
+
+        switch new {
+        case .running:
+            workingSince[paneID] = Date()
+        case .waitingForInput:
+            if !seen { notify = ("\(name) needs your input", context) }
+        case .idle:
+            let ranFor = workingSince[paneID].map { Date().timeIntervalSince($0) } ?? 0
+            // Ignore blips (e.g. a slash command); only real turns count as "finished".
+            if old == .running, ranFor >= 3, !seen, pane.agentCLI != .none {
+                notify = ("\(name) finished", context)
             }
         }
-        if changed {
-            store.save()
+        if new != .running { workingSince[paneID] = nil }
+
+        store.updateRuntime(paneID: paneID) { p in
+            p.agentState = new
+            if new == .running {
+                p.needsAttention = false
+            } else if notify != nil {
+                p.needsAttention = true
+            }
         }
+
+        if let notify, !recentlyNotifiedByAgent(paneID) {
+            Self.post(identifier: "pane-\(paneID)", title: notify.title, body: notify.body, paneID: paneID)
+        }
+    }
+
+    private func recentlyNotifiedByAgent(_ paneID: String) -> Bool {
+        guard let at = agentNotifiedAt[paneID] else { return false }
+        return Date().timeIntervalSince(at) < 15
+    }
+
+    /// The user is looking at this pane right now.
+    private func isSeen(_ paneID: String) -> Bool {
+        guard NSApp.isActive, let window = NSApp.keyWindow ?? NSApp.mainWindow,
+              window.isVisible, !window.isMiniaturized else { return false }
+        return WorkspaceStore.shared.visiblePaneIDs.contains(paneID)
     }
 
     // MARK: - Notifications
 
     public nonisolated static let paneIDUserInfoKey = "arcty.paneID"
 
-    private static func notifyWaiting(pane: PaneMetadata) {
+    private static func post(identifier: String, title: String, body: String, paneID: String?) {
         guard Bundle.main.bundlePath.hasSuffix(".app") else { return }
         let content = UNMutableNotificationContent()
-        content.title = "\(pane.agentCLI.rawValue) is waiting for you"
-        content.body = "In \(WorkspaceStore.folderLabel(for: pane.cwd)) — click to jump to the tab."
+        content.title = title
+        content.body = body
         content.sound = .default
-        content.userInfo = [paneIDUserInfoKey: pane.id]
-        let request = UNNotificationRequest(identifier: "waiting-\(pane.id)", content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(request)
+        if let paneID {
+            content.userInfo = [paneIDUserInfoKey: paneID]
+            content.threadIdentifier = paneID
+        }
+        // Same identifier per pane: a newer alert replaces the older one instead of piling up.
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
+    }
+
+    /// Withdraws a pane's delivered notification once the user has looked at the pane.
+    public static func withdrawNotification(for paneID: String) {
+        guard Bundle.main.bundlePath.hasSuffix(".app") else { return }
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["pane-\(paneID)"])
     }
 
     // MARK: - Background probing
 
     private nonisolated static func collectReports(for probes: [PaneProbe]) -> [PaneReport] {
-        let sessionPIDs = fetchZmxSessionPIDs()
-        let processes = fetchProcessTable()
-        let portsByPID = fetchListeningPorts()
-
-        var childrenByParent: [Int32: [ProcEntry]] = [:]
-        for entry in processes {
-            childrenByParent[entry.ppid, default: []].append(entry)
+        var pids: [String: pid_t] = [:]
+        for probe in probes {
+            if let pid = probe.cachedPID, ProcessInspector.isAlive(pid) { pids[probe.sessionName] = pid }
+        }
+        if probes.contains(where: { pids[$0.sessionName] == nil }) {
+            pids.merge(fetchZmxSessionPIDs()) { _, fresh in fresh }
         }
 
         var branchCache: [String: String?] = [:]
@@ -139,34 +292,40 @@ public final class AgentProcessMonitor {
                 branchCache[probe.cwd] = branch
             }
 
-            guard let rootPID = sessionPIDs[probe.sessionName] else {
-                return PaneReport(paneID: probe.paneID, branch: branch, agent: .none, state: .idle, ports: [], runningCommand: nil)
+            guard let rootPID = pids[probe.sessionName] else {
+                return PaneReport(paneID: probe.paneID, sessionName: probe.sessionName, sessionPID: nil, branch: branch,
+                                  agent: .none, ports: [], runningCommand: nil, screen: nil)
             }
 
-            let descendants = collectDescendants(of: rootPID, childrenByParent: childrenByParent)
-            let agent = detectAgent(in: descendants)
-            let state: AgentState
-            if agent == .none {
-                state = .idle
-            } else {
-                state = isWaitingForInput(sessionName: probe.sessionName) ? .waitingForInput : .running
-            }
+            let descendants = ProcessInspector.descendants(of: rootPID)
+            let agentProcess = descendants.lazy.compactMap { p in detectAgent(p.command).map { (p, $0) } }.first
+            let agent = agentProcess?.1 ?? .none
 
-            var ports = Set(portsByPID[rootPID] ?? [])
-            for entry in descendants {
-                ports.formUnion(portsByPID[entry.pid] ?? [])
+            // Ports of dev servers, not of the agent itself (Claude listens for IDE integration).
+            var ports = Set(ProcessInspector.listeningPorts(of: rootPID))
+            for process in descendants where process.pid != agentProcess?.0.pid {
+                ports.formUnion(ProcessInspector.listeningPorts(of: process.pid))
             }
-            let foreground = (childrenByParent[rootPID] ?? [])
-                .lazy
+            ports = ports.filter { $0 >= 1024 }
+
+            let foreground = descendants.lazy
+                .filter { $0.ppid == rootPID }
                 .compactMap { commandDisplayName($0.command) }
                 .first
+
+            var screen: ScreenSignals?
+            if agent != .none {
+                screen = probe.knownBusy ? ScreenSignals(waiting: false, busy: true) : readScreenSignals(sessionName: probe.sessionName)
+            }
             return PaneReport(
                 paneID: probe.paneID,
+                sessionName: probe.sessionName,
+                sessionPID: rootPID,
                 branch: branch,
                 agent: agent,
-                state: state,
                 ports: ports.sorted(),
-                runningCommand: foreground
+                runningCommand: foreground,
+                screen: screen
             )
         }
     }
@@ -183,109 +342,80 @@ public final class AgentProcessMonitor {
         let tokens = command.split(separator: " ", maxSplits: 2)
         guard let first = tokens.first else { return nil }
         var name = (String(first) as NSString).lastPathComponent
-        if interpreters.contains(name), tokens.count > 1, !tokens[1].hasPrefix("-") {
+        if interpreters.contains(name) || name.hasPrefix("python"), tokens.count > 1, !tokens[1].hasPrefix("-") {
             name = (String(tokens[1]) as NSString).lastPathComponent
         }
         if backgroundHelpers.contains(name) || name.hasPrefix("gitstatusd") { return nil }
         return name
     }
 
-    private struct ProcEntry: Sendable {
-        let pid: Int32
-        let ppid: Int32
-        let command: String
-    }
-
-    private nonisolated static func collectDescendants(
-        of rootPID: Int32,
-        childrenByParent: [Int32: [ProcEntry]]
-    ) -> [ProcEntry] {
-        var result: [ProcEntry] = []
-        var queue: [Int32] = [rootPID]
-        var visited: Set<Int32> = [rootPID]
-        while let current = queue.popLast() {
-            for child in childrenByParent[current] ?? [] where visited.insert(child.pid).inserted {
-                result.append(child)
-                queue.append(child.pid)
+    /// Matches the executable or script basename (argv[0], or argv[1] under an interpreter).
+    private nonisolated static func detectAgent(_ command: String) -> AgentCLI? {
+        for token in command.split(separator: " ", maxSplits: 2).prefix(2) {
+            switch (token as NSString).lastPathComponent {
+            case "claude": return .claude
+            case "agy", "antigravity": return .agy
+            case "opencode": return .opencode
+            case "codex": return .codex
+            default: continue
             }
         }
-        return result
+        return nil
     }
 
-    private nonisolated static func detectAgent(in processes: [ProcEntry]) -> AgentCLI {
-        for entry in processes {
-            // `args` of node-based CLIs look like "node /opt/homebrew/bin/claude …"; match the
-            // executable or script basename rather than any substring of the whole command line.
-            let tokens = entry.command.split(separator: " ", maxSplits: 2).prefix(2)
-            for token in tokens {
-                switch (token as NSString).lastPathComponent {
-                case "claude": return .claude
-                case "agy", "antigravity": return .agy
-                case "opencode": return .opencode
-                case "codex": return .codex
-                default: continue
-                }
-            }
+    private nonisolated static let waitingSignals = [
+        "do you want to proceed",
+        "do you want to make this edit",
+        "do you want to create",
+        "do you want to allow",
+        "would you like to run the following command",
+        "allow once",
+        "allow always",
+        "press enter to confirm",
+        "yes, allow",
+        "approve this",
+        "waiting for approval"
+    ]
+
+    private nonisolated static let busySignals = [
+        "esc to interrupt",
+        "esc interrupt",
+        "ctrl+c to interrupt"
+    ]
+
+    /// Looks only at the bottom of the visible screen, where TUIs draw prompts and status lines,
+    /// so the same words earlier in the conversation don't count.
+    private nonisolated static func readScreenSignals(sessionName: String) -> ScreenSignals? {
+        guard let screen = ZmxSessionManager.shared.captureScreen(sessionName: sessionName), !screen.isEmpty else {
+            return nil
         }
-        return .none
+        let lines = screen.split(whereSeparator: \.isNewline)
+            .filter { !$0.allSatisfy(\.isWhitespace) }
+            .suffix(18)
+        let tail = lines.joined(separator: "\n").lowercased()
+        return ScreenSignals(
+            waiting: waitingSignals.contains(where: tail.contains),
+            busy: busySignals.contains(where: tail.contains)
+        )
     }
 
-    private nonisolated static func isWaitingForInput(sessionName: String) -> Bool {
-        guard let screen = ZmxSessionManager.shared.captureScreen(sessionName: sessionName),
-              !screen.isEmpty else {
-            return false
-        }
-        let tail = screen.suffix(1200).lowercased()
-        let waitingSignals = [
-            "do you want to proceed",
-            "do you want to make this edit",
-            "do you want to create",
-            "allow once",
-            "allow always",
-            "press enter to confirm",
-            "yes, allow",
-            "approve this",
-            "waiting for approval"
-        ]
-        return waitingSignals.contains(where: { tail.contains($0) })
-    }
-
-    private nonisolated static func fetchZmxSessionPIDs() -> [String: Int32] {
+    private nonisolated static func fetchZmxSessionPIDs() -> [String: pid_t] {
         guard let zmx = ZmxSessionManager.shared.executablePath,
               let text = run(zmx, ["list"]) else { return [:] }
-        var map: [String: Int32] = [:]
+        var map: [String: pid_t] = [:]
         for line in text.split(whereSeparator: \.isNewline) {
             var name: String?
-            var pid: Int32?
+            var pid: pid_t?
             for field in line.split(whereSeparator: \.isWhitespace) {
                 if field.hasPrefix("name=") {
                     name = String(field.dropFirst(5))
                 } else if field.hasPrefix("pid=") {
-                    pid = Int32(field.dropFirst(4))
+                    pid = pid_t(field.dropFirst(4))
                 }
             }
             if let name, let pid {
                 map[name] = pid
             }
-        }
-        return map
-    }
-
-    private nonisolated static func fetchProcessTable() -> [ProcEntry] {
-        guard let text = run("/bin/ps", ["-axo", "pid=,ppid=,args="]) else { return [] }
-        var entries: [ProcEntry] = []
-        for line in text.split(whereSeparator: \.isNewline) {
-            let parts = line.split(maxSplits: 2, omittingEmptySubsequences: true, whereSeparator: \.isWhitespace)
-            guard parts.count == 3, let pid = Int32(parts[0]), let ppid = Int32(parts[1]) else { continue }
-            entries.append(ProcEntry(pid: pid, ppid: ppid, command: String(parts[2]).lowercased()))
-        }
-        return entries
-    }
-
-    private nonisolated static func fetchListeningPorts() -> [Int32: [Int]] {
-        var map: [Int32: [Int]] = [:]
-        for info in PortSniffer.listLocalDevPorts() {
-            map[info.pid, default: []].append(info.port)
         }
         return map
     }

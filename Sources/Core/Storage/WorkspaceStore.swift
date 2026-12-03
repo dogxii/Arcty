@@ -14,26 +14,66 @@ public enum AgentState: String, Codable, Sendable {
     case waitingForInput
 }
 
+extension AgentCLI {
+    /// Name shown in pane headers / sidebar ("Claude", "Codex"…).
+    public var displayName: String {
+        switch self {
+        case .none: return "Shell"
+        case .claude: return "Claude"
+        case .agy: return "Antigravity"
+        case .opencode: return "opencode"
+        case .codex: return "Codex"
+        }
+    }
+}
+
+/// What a pane is doing, as far as the user cares: drives status dots, headers and the sidebar.
+public enum PaneActivity: Equatable, Sendable {
+    case idle
+    /// A plain command (npm, cargo…) is running in the shell.
+    case busy
+    /// An agent is working.
+    case working
+    /// An agent asks for approval / an answer.
+    case waiting
+    /// An agent finished while the user wasn't looking; cleared once the pane is seen.
+    case finished
+}
+
 public struct PaneMetadata: Codable, Equatable, Identifiable, Sendable {
     public let id: String
     public var zmxSessionName: String
+    /// Terminal title (OSC 0/2) with agent status marks stripped, e.g. Claude's topic "Fix login bug".
     public var title: String
     public var cwd: String
     public var gitBranch: String?
     public var agentCLI: AgentCLI
-    public var agentState: AgentState
-    public var listeningPorts: [Int]
     public var lastActiveAt: Date
     public var initialCommand: String?
-    /// Name of the foreground job started from the pane's shell (e.g. "npm", "claude"), refreshed by
-    /// AgentProcessMonitor. nil when the shell is idle at its prompt.
-    public var runningCommand: String?
+    /// Name given by the user (Rename Pane); overrides everything else in headers.
+    public var customName: String?
+    /// Topic from the last title that carried an agent status mark (Claude: "✳ Fix login bug").
+    /// Kept separately from `title` so shell titles ("user@host:~/dir") never pose as a topic.
+    public var agentTitle: String?
+    /// Set when an agent finished or started waiting while the pane was out of sight.
+    public var needsAttention: Bool
 
-    /// Human-readable description of what would be killed by closing this pane, or nil if idle.
-    public var busyDescription: String? {
-        if agentCLI != .none { return agentCLI.rawValue }
-        if let runningCommand, !runningCommand.isEmpty { return "“\(runningCommand)”" }
-        return nil
+    // Runtime-only state below: derived by AgentProcessMonitor / Ghostty callbacks, never persisted.
+
+    public var agentState: AgentState = .idle
+    public var listeningPorts: [Int] = []
+    /// Name of the foreground job started from the pane's shell (e.g. "npm", "claude").
+    /// nil when the shell is idle at its prompt.
+    public var runningCommand: String?
+    /// Busy flag carried by the agent's own title mark (Claude: ◐/◑ while working, ✳ at rest).
+    /// nil when the title has no mark or the surface is asleep.
+    public var titleBusy: Bool?
+    /// OSC 9;4 progress report state (true while a progress bar is shown).
+    public var progressBusy: Bool?
+
+    private enum CodingKeys: String, CodingKey {
+        case id, zmxSessionName, title, cwd, gitBranch, agentCLI, lastActiveAt, initialCommand
+        case customName, needsAttention, agentTitle
     }
 
     public init(
@@ -48,10 +88,78 @@ public struct PaneMetadata: Codable, Equatable, Identifiable, Sendable {
         self.cwd = cwd
         self.gitBranch = nil
         self.agentCLI = .none
-        self.agentState = .idle
-        self.listeningPorts = []
         self.lastActiveAt = Date()
         self.initialCommand = initialCommand
+        self.customName = nil
+        self.needsAttention = false
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        zmxSessionName = try c.decode(String.self, forKey: .zmxSessionName)
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        cwd = try c.decodeIfPresent(String.self, forKey: .cwd) ?? FileManager.default.homeDirectoryForCurrentUser.path
+        gitBranch = try c.decodeIfPresent(String.self, forKey: .gitBranch)
+        agentCLI = (try? c.decodeIfPresent(AgentCLI.self, forKey: .agentCLI)) ?? AgentCLI.none
+        lastActiveAt = try c.decodeIfPresent(Date.self, forKey: .lastActiveAt) ?? Date()
+        initialCommand = try c.decodeIfPresent(String.self, forKey: .initialCommand)
+        customName = try c.decodeIfPresent(String.self, forKey: .customName)
+        needsAttention = try c.decodeIfPresent(Bool.self, forKey: .needsAttention) ?? false
+        agentTitle = try c.decodeIfPresent(String.self, forKey: .agentTitle)
+    }
+
+    public var activity: PaneActivity {
+        if agentCLI == .none {
+            return runningCommand == nil ? .idle : .busy
+        }
+        switch agentState {
+        case .running: return .working
+        case .waitingForInput: return .waiting
+        case .idle: return needsAttention ? .finished : .idle
+        }
+    }
+
+    /// Agent topic worth showing: the title minus generic defaults ("Claude Code", shell paths…).
+    public var agentTopic: String? {
+        guard agentCLI != .none, let t = agentTitle?.trimmingCharacters(in: .whitespaces) else { return nil }
+        let generic: Set<String> = ["", "claude", "claude code", "codex", "opencode", agentCLI.rawValue]
+        return generic.contains(t.lowercased()) ? nil : t
+    }
+
+    /// Short name identifying the pane: user's name, else the agent, else the running job, else the folder.
+    public var displayName: String {
+        if let customName, !customName.isEmpty { return customName }
+        if agentCLI != .none { return agentCLI.displayName }
+        if let runningCommand { return runningCommand }
+        return WorkspaceStore.folderLabel(for: cwd)
+    }
+
+    /// Human-readable description of what would be killed by closing this pane, or nil if idle.
+    public var busyDescription: String? {
+        if agentCLI != .none { return agentCLI.displayName }
+        if let runningCommand, !runningCommand.isEmpty { return "“\(runningCommand)”" }
+        return nil
+    }
+}
+
+/// Parses terminal titles that carry an agent status mark.
+public enum TerminalTitle {
+    /// Claude Code 2.x: "◐ topic"/"◑ topic" alternating while busy, "✳ topic" at rest.
+    /// Older versions and other TUIs animate braille spinners (⠋⠙⠹…) while busy.
+    public static func parse(_ raw: String) -> (text: String, busy: Bool?) {
+        let trimmed = raw.trimmingCharacters(in: .whitespaces)
+        guard let first = trimmed.unicodeScalars.first else { return ("", nil) }
+        var busy: Bool?
+        switch first.value {
+        case 0x25D0...0x25D3, 0x2801...0x28FF: busy = true
+        case 0x2733: busy = false
+        default: break
+        }
+        guard busy != nil else { return (trimmed, nil) }
+        var rest = Substring(trimmed).unicodeScalars.dropFirst()
+        if rest.first?.value == 0xFE0F { rest = rest.dropFirst() }
+        return (String(Substring(rest)).trimmingCharacters(in: .whitespaces), busy)
     }
 }
 
@@ -296,7 +404,7 @@ public final class WorkspaceStore: ObservableObject {
         return tab.title
     }
 
-    public static func folderLabel(for path: String) -> String {
+    public nonisolated static func folderLabel(for path: String) -> String {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         if path == home { return "~" }
         let folder = URL(fileURLWithPath: path).lastPathComponent
@@ -710,6 +818,87 @@ public final class WorkspaceStore: ObservableObject {
         pane.lastActiveAt = Date()
         state.panes[paneID] = pane
         save()
+    }
+
+    /// Mutates runtime-only pane fields (agent state, ports, live title flags) without scheduling a
+    /// disk write. Only publishes when something actually changed.
+    @discardableResult
+    public func updateRuntime(paneID: String, _ mutate: (inout PaneMetadata) -> Void) -> Bool {
+        guard var pane = state.panes[paneID] else { return false }
+        let before = pane
+        mutate(&pane)
+        guard pane != before else { return false }
+        state.panes[paneID] = pane
+        if pane.needsAttention != before.needsAttention || pane.title != before.title || pane.agentTitle != before.agentTitle {
+            save()
+        }
+        return true
+    }
+
+    public func renamePane(paneID: String, name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard var pane = state.panes[paneID] else { return }
+        pane.customName = trimmed.isEmpty ? nil : trimmed
+        state.panes[paneID] = pane
+        save()
+    }
+
+    /// Selects the tab holding `paneID` and focuses that pane's split.
+    public func focusPane(_ paneID: String) {
+        guard let index = state.tabs.firstIndex(where: { $0.rootNode.allTerminalPaneIDs.contains(paneID) }),
+              let leafID = state.tabs[index].rootNode.leafID(forPaneID: paneID) else { return }
+        // Mutate a copy so observers see one change, not three intermediate states.
+        var next = state
+        next.activeSpaceID = next.tabs[index].spaceID
+        next.activeTabID = next.tabs[index].id
+        next.tabs[index].focusedLeafID = leafID
+        next.tabs[index].lastActiveAt = Date()
+        state = next
+        save()
+    }
+
+    /// Pane names for a tab with duplicates numbered in split order: two Claudes in one tab
+    /// become "Claude 1" and "Claude 2". Custom names are left alone.
+    public func paneNames(in tab: WorkspaceTab) -> [String: String] {
+        let panes = tab.rootNode.allTerminalPaneIDs.compactMap { state.panes[$0] }
+        var counts: [String: Int] = [:]
+        for pane in panes where pane.customName == nil { counts[pane.displayName, default: 0] += 1 }
+        var seen: [String: Int] = [:]
+        var result: [String: String] = [:]
+        for pane in panes {
+            let base = pane.displayName
+            if pane.customName == nil, (counts[base] ?? 0) > 1 {
+                seen[base, default: 0] += 1
+                result[pane.id] = "\(base) \(seen[base]!)"
+            } else {
+                result[pane.id] = base
+            }
+        }
+        return result
+    }
+
+    /// The most urgent activity among a tab's panes (waiting > finished > working > busy > idle).
+    public func aggregateActivity(of tab: WorkspaceTab) -> PaneActivity {
+        let activities = tab.rootNode.allTerminalPaneIDs.compactMap { state.panes[$0]?.activity }
+        for candidate in [PaneActivity.waiting, .finished, .working, .busy] where activities.contains(candidate) {
+            return candidate
+        }
+        return .idle
+    }
+
+    /// Panes the user can currently see (all splits of the active tab).
+    public var visiblePaneIDs: Set<String> {
+        Set(activeTab?.rootNode.allTerminalPaneIDs ?? [])
+    }
+
+    /// Marks the given panes as seen: clears their "finished" badge.
+    public func clearAttention(for paneIDs: Set<String>) {
+        var changed = false
+        for id in paneIDs where state.panes[id]?.needsAttention == true {
+            state.panes[id]?.needsAttention = false
+            changed = true
+        }
+        if changed { save() }
     }
 
     public func focusedTerminalPane() -> PaneMetadata? {

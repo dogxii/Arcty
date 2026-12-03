@@ -153,6 +153,7 @@ enum MainMenuBuilder {
             item("New Git Worktree…", #selector(MWC.newWorktree(_:)), "n", [.command, .option], target: c),
             .separator(),
             item("Rename Tab…", #selector(MWC.renameActiveTab(_:)), "r", [.command, .shift], target: c),
+            item("Rename Pane…", #selector(MWC.renameFocusedPane(_:)), "r", [.command, .option], target: c),
             item("Close", #selector(MWC.closeActiveTab(_:)), "w", target: c),
             item("Reopen Closed Tab", #selector(MWC.reopenClosedTab(_:)), "t", [.command, .shift], target: c),
             .separator(),

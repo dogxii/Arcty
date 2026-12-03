@@ -8,6 +8,9 @@ import SwiftUI
 public final class SplitContainerView: NSView {
     public var onRatioChanged: ((String, Double) -> Void)?
     public var onLeafFocused: ((String) -> Void)?
+    /// Double-click / context menu on a pane header (leaf ID).
+    public var onRenameLeaf: ((String) -> Void)?
+    public var onCloseLeaf: ((String) -> Void)?
 
     private var rootNode: SplitNode?
     private var focusedLeafID: String?
@@ -78,6 +81,8 @@ public final class SplitContainerView: NSView {
                     self?.updateFocusStyles()
                     self?.onLeafFocused?(id)
                 }
+                wrapper.onRename = { [weak self] id in self?.onRenameLeaf?(id) }
+                wrapper.onClose = { [weak self] id in self?.onCloseLeaf?(id) }
                 leafWrappers[leafID] = wrapper
                 addSubview(wrapper)
             }
@@ -116,10 +121,19 @@ public final class SplitContainerView: NSView {
         layer?.backgroundColor = palette.surfaceElevated.cgColor
         let hasMultiple = leafWrappers.count > 1
         for (leafID, wrapper) in leafWrappers {
-            wrapper.setFocused(hasMultiple && leafID == focusedLeafID, palette: palette)
+            wrapper.setFocused(leafID == focusedLeafID, inSplit: hasMultiple, palette: palette)
         }
         for divider in dividerViews.values {
             divider.updateTheme(palette)
+        }
+    }
+
+    /// Updates the per-pane title bars (leaf ID → info). Headers only show when a tab is split:
+    /// a lone pane is already described by the sidebar and top bar.
+    public func updateHeaders(_ infos: [String: PaneHeaderInfo]) {
+        let hasMultiple = leafWrappers.count > 1
+        for (leafID, wrapper) in leafWrappers {
+            wrapper.setHeader(hasMultiple ? infos[leafID] : nil)
         }
     }
 
@@ -186,14 +200,22 @@ public final class SplitContainerView: NSView {
     }
 }
 
-/// Minimal wrapper around each split leaf providing crisp 1px focus highlight without thick chrome.
+/// Wrapper around each split leaf: optional title bar (when the tab is split), dimming of
+/// unfocused panes, and the in-pane search bar.
 @MainActor
 final class PaneChromeView: NSView {
     let leafID: String
     private(set) var contentID: String
     private var hostedView: NSView
     private var searchBar: TerminalSearchBar?
+    private var header: PaneHeaderView?
+    private let dimView = PassthroughView()
+    private var isFocusedPane = true
     var onMouseDown: ((String) -> Void)?
+    var onRename: ((String) -> Void)?
+    var onClose: ((String) -> Void)?
+
+    static let headerHeight: CGFloat = 24
 
     override var mouseDownCanMoveWindow: Bool { false }
 
@@ -205,6 +227,9 @@ final class PaneChromeView: NSView {
         wantsLayer = true
         layer?.borderWidth = 0
         addSubview(hostedView)
+        dimView.wantsLayer = true
+        dimView.isHidden = true
+        addSubview(dimView, positioned: .above, relativeTo: hostedView)
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(searchStateChanged(_:)),
@@ -228,11 +253,42 @@ final class PaneChromeView: NSView {
         searchBar = nil
         self.hostedView = newView
         self.contentID = contentID
-        addSubview(newView)
+        addSubview(newView, positioned: .below, relativeTo: dimView)
         if let surface = newView as? TerminalSurfaceView, surface.searchState.isActive {
             syncSearchBar(for: surface)
         }
         needsLayout = true
+    }
+
+    func setHeader(_ info: PaneHeaderInfo?) {
+        guard let info else {
+            if header != nil {
+                header?.removeFromSuperview()
+                header = nil
+                needsLayout = true
+            }
+            return
+        }
+        let view = header ?? {
+            let created = PaneHeaderView()
+            created.onClick = { [weak self] in
+                guard let self else { return }
+                self.onMouseDown?(self.leafID)
+            }
+            created.onRename = { [weak self] in
+                guard let self else { return }
+                self.onRename?(self.leafID)
+            }
+            created.onClose = { [weak self] in
+                guard let self else { return }
+                self.onClose?(self.leafID)
+            }
+            addSubview(created)
+            header = created
+            needsLayout = true
+            return created
+        }()
+        view.update(info: info, focused: isFocusedPane, palette: ThemeEngine.shared.palette)
     }
 
     private func syncSearchBar(for surface: TerminalSurfaceView) {
@@ -244,7 +300,7 @@ final class PaneChromeView: NSView {
         }
         let bar = searchBar ?? {
             let created = TerminalSearchBar(surfaceView: surface)
-            addSubview(created, positioned: .above, relativeTo: hostedView)
+            addSubview(created, positioned: .above, relativeTo: dimView)
             searchBar = created
             needsLayout = true
             return created
@@ -256,20 +312,34 @@ final class PaneChromeView: NSView {
         }
     }
 
-    func setFocused(_ focused: Bool, palette: ThemeEngine.Palette) {
+    func setFocused(_ focused: Bool, inSplit: Bool, palette: ThemeEngine.Palette) {
+        isFocusedPane = focused
         layer?.backgroundColor = palette.terminalBg.cgColor
-        layer?.borderWidth = focused ? 1.0 : 0.0
-        layer?.borderColor = focused ? palette.focusBorder.cgColor : NSColor.clear.cgColor
+        let highlight = focused && inSplit
+        layer?.borderWidth = highlight ? 1.0 : 0.0
+        layer?.borderColor = highlight ? palette.focusBorder.cgColor : NSColor.clear.cgColor
+        // Fade unfocused splits toward the background so the active one stands out
+        // (like Ghostty's unfocused-split-opacity).
+        dimView.isHidden = focused || !inSplit
+        dimView.layer?.backgroundColor = palette.terminalBg.withAlphaComponent(palette.isDark ? 0.32 : 0.28).cgColor
+        header?.setFocused(focused, palette: palette)
     }
 
     override func layout() {
         super.layout()
+        var content = bounds
+        if let header {
+            let h = Self.headerHeight
+            header.frame = NSRect(x: 0, y: bounds.maxY - h, width: bounds.width, height: h)
+            content.size.height = max(0, content.height - h)
+        }
         // Comfortable breathing room so terminal text never touches borders or hairline dividers
-        let insetBounds = bounds.insetBy(dx: 8, dy: 6)
-        hostedView.frame = insetBounds.width > 16 && insetBounds.height > 16 ? insetBounds.integral : bounds
+        let insetBounds = content.insetBy(dx: 8, dy: header == nil ? 6 : 4)
+        hostedView.frame = insetBounds.width > 16 && insetBounds.height > 16 ? insetBounds.integral : content
+        dimView.frame = content
         if let searchBar {
             let width = min(340, max(220, bounds.width - 24))
-            searchBar.frame = NSRect(x: bounds.maxX - width - 12, y: bounds.maxY - 34 - 10, width: width, height: 34)
+            searchBar.frame = NSRect(x: bounds.maxX - width - 12, y: content.maxY - 34 - 10, width: width, height: 34)
         }
     }
 
@@ -277,6 +347,164 @@ final class PaneChromeView: NSView {
         onMouseDown?(leafID)
         super.mouseDown(with: event)
     }
+}
+
+/// Lets clicks fall through to the terminal below (used for the unfocused-pane dimming layer).
+private final class PassthroughView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// What a pane header shows. Built by MainWindowController from PaneMetadata.
+public struct PaneHeaderInfo: Equatable {
+    public var activity: PaneActivity
+    /// "Claude", "Claude 2", a custom name, the running job or the folder.
+    public var name: String
+    /// Status word and/or agent topic: "Needs input · Fix login bug".
+    public var detail: String?
+    /// "Arcty · main · :3000"
+    public var location: String
+}
+
+/// Slim title bar on top of a split pane: status dot, name, agent topic, folder · branch.
+@MainActor
+final class PaneHeaderView: NSView {
+    var onClick: (() -> Void)?
+    var onRename: (() -> Void)?
+    var onClose: (() -> Void)?
+
+    private let dot = CALayer()
+    private let nameLabel = NSTextField(labelWithString: "")
+    private let detailLabel = NSTextField(labelWithString: "")
+    private let locationLabel = NSTextField(labelWithString: "")
+    private let bottomLine = CALayer()
+    private var info: PaneHeaderInfo?
+    private var focused = false
+
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    init() {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.addSublayer(bottomLine)
+        layer?.addSublayer(dot)
+        dot.cornerRadius = 3.5
+
+        nameLabel.font = .systemFont(ofSize: 11.5, weight: .semibold)
+        detailLabel.font = .systemFont(ofSize: 11.5)
+        locationLabel.font = .monospacedSystemFont(ofSize: 10.5, weight: .regular)
+        locationLabel.alignment = .right
+        for label in [nameLabel, detailLabel, locationLabel] {
+            label.lineBreakMode = .byTruncatingTail
+            label.cell?.truncatesLastVisibleLine = true
+            label.maximumNumberOfLines = 1
+            addSubview(label)
+        }
+        detailLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func update(info: PaneHeaderInfo, focused: Bool, palette: ThemeEngine.Palette) {
+        guard info != self.info || focused != self.focused else { return }
+        let activityChanged = info.activity != self.info?.activity
+        self.info = info
+        nameLabel.stringValue = info.name
+        detailLabel.stringValue = info.detail ?? ""
+        locationLabel.stringValue = info.location
+        toolTip = [info.name, info.detail, info.location].compactMap { $0 }.joined(separator: " — ")
+        setFocused(focused, palette: palette, force: true)
+        if activityChanged { updatePulse() }
+        needsLayout = true
+    }
+
+    func setFocused(_ focused: Bool, palette: ThemeEngine.Palette, force: Bool = false) {
+        guard force || focused != self.focused else { return }
+        self.focused = focused
+        guard let info else { return }
+        layer?.backgroundColor = (focused ? palette.surfaceElevated : palette.terminalBg).cgColor
+        bottomLine.backgroundColor = palette.hairlineBorder.cgColor
+        nameLabel.textColor = focused ? palette.textPrimary : palette.textSecondary
+        locationLabel.textColor = palette.textMuted
+        dot.backgroundColor = Self.dotColor(info.activity, palette: palette).cgColor
+        switch info.activity {
+        case .waiting: detailLabel.textColor = palette.amberWaiting
+        case .finished: detailLabel.textColor = palette.accent
+        default: detailLabel.textColor = focused ? palette.textSecondary : palette.textMuted
+        }
+    }
+
+    static func dotColor(_ activity: PaneActivity, palette: ThemeEngine.Palette) -> NSColor {
+        switch activity {
+        case .working: return palette.greenRunning
+        case .waiting: return palette.amberWaiting
+        case .finished: return palette.accent
+        case .busy: return palette.textSecondary
+        case .idle: return palette.textMuted.withAlphaComponent(0.55)
+        }
+    }
+
+    /// Working agents get a slow breathing dot. Core Animation runs it in the render server,
+    /// so it costs the app no CPU.
+    private func updatePulse() {
+        dot.removeAnimation(forKey: "pulse")
+        guard info?.activity == .working else { return }
+        let pulse = CABasicAnimation(keyPath: "opacity")
+        pulse.fromValue = 1.0
+        pulse.toValue = 0.3
+        pulse.duration = 0.9
+        pulse.autoreverses = true
+        pulse.repeatCount = .infinity
+        pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        dot.add(pulse, forKey: "pulse")
+    }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let midY = bounds.midY
+        dot.frame = CGRect(x: 10, y: midY - 3.5, width: 7, height: 7)
+        bottomLine.frame = CGRect(x: 0, y: 0, width: bounds.width, height: 1)
+        CATransaction.commit()
+
+        let x0: CGFloat = 24
+        let right: CGFloat = bounds.width - 10
+        // cellSize is the exact width the text needs; intrinsicContentSize runs a few points short
+        // and truncates short names ("Claud…").
+        let nameW = min(ceil(nameLabel.cell?.cellSize.width ?? 0) + 2, max(40, bounds.width * 0.4))
+        let locW = min(ceil(locationLabel.cell?.cellSize.width ?? 0) + 2, max(0, bounds.width * 0.4))
+        let labelH: CGFloat = 16
+        let y = floor(midY - labelH / 2)
+        nameLabel.frame = NSRect(x: x0, y: y, width: nameW, height: labelH)
+        locationLabel.frame = NSRect(x: right - locW, y: y, width: locW, height: labelH)
+        let detailX = x0 + nameW + 8
+        detailLabel.frame = NSRect(x: detailX, y: y, width: max(0, right - locW - 10 - detailX), height: labelH)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount == 2 {
+            onRename?()
+        } else {
+            onClick?()
+        }
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = NSMenu()
+        let rename = NSMenuItem(title: "Rename Pane…", action: #selector(renameItem), keyEquivalent: "")
+        rename.target = self
+        menu.addItem(rename)
+        menu.addItem(.separator())
+        let close = NSMenuItem(title: "Close Pane", action: #selector(closeItem), keyEquivalent: "")
+        close.target = self
+        menu.addItem(close)
+        return menu
+    }
+
+    @objc private func renameItem() { onRename?() }
+    @objc private func closeItem() { onClose?() }
 }
 
 /// 1px hairline visual divider with 9px comfortable hit target, hover glow,

@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Commands the Omnibar can run; executed by MainWindowController.
 public enum OmnibarCommand: String, CaseIterable, Identifiable, Sendable {
-    case newTab, newSpace, newWorktree, splitRight, splitDown, closePane, reopenClosedTab, renameTab
+    case newTab, newSpace, newWorktree, splitRight, splitDown, closePane, reopenClosedTab, renameTab, renamePane
     case saveBlueprint, toggleSidebar, toggleInspector, toggleComposer
     case biggerText, smallerText, resetText, openConfig, reloadConfig
 
@@ -18,6 +18,7 @@ public enum OmnibarCommand: String, CaseIterable, Identifiable, Sendable {
         case .closePane: return "Close Pane / Tab"
         case .reopenClosedTab: return "Reopen Closed Tab"
         case .renameTab: return "Rename Tab…"
+        case .renamePane: return "Rename Pane…"
         case .saveBlueprint: return "Save Layout as Blueprint…"
         case .toggleSidebar: return "Toggle Sidebar"
         case .toggleInspector: return "Toggle Review Inspector"
@@ -40,6 +41,7 @@ public enum OmnibarCommand: String, CaseIterable, Identifiable, Sendable {
         case .closePane: return "xmark.square"
         case .reopenClosedTab: return "arrow.uturn.backward"
         case .renameTab: return "pencil"
+        case .renamePane: return "character.cursor.ibeam"
         case .saveBlueprint: return "square.split.2x2"
         case .toggleSidebar: return "sidebar.left"
         case .toggleInspector: return "sidebar.right"
@@ -61,6 +63,7 @@ public enum OmnibarCommand: String, CaseIterable, Identifiable, Sendable {
         case .closePane: return "⌘W"
         case .reopenClosedTab: return "⇧⌘T"
         case .renameTab: return "⇧⌘R"
+        case .renamePane: return "⌥⌘R"
         case .toggleSidebar: return "⌘B"
         case .toggleInspector: return "⌘\\"
         case .toggleComposer: return "⌘E"
@@ -84,6 +87,7 @@ public enum OmnibarCommand: String, CaseIterable, Identifiable, Sendable {
         case .closePane: return "kill exit quit"
         case .reopenClosedTab: return "undo restore trash"
         case .renameTab: return "title name"
+        case .renamePane: return "split title name label agent"
         case .saveBlueprint: return "layout template"
         case .toggleInspector: return "diff review git preview changes"
         case .toggleComposer: return "prompt multiline input"

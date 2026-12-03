@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 import GhosttyKit
-import UserNotifications
+
 
 // MARK: - Top-Level Nonisolated C Callbacks (Safe from Ghostty Renderer / IO Threads in Swift 6!)
 
@@ -229,11 +229,23 @@ public final class GhosttyRuntime {
             return true
 
         case GHOSTTY_ACTION_SET_TITLE, GHOSTTY_ACTION_SET_TAB_TITLE:
-            if let titlePtr = action.action.set_title.title {
+            if let titlePtr = action.action.set_title.title, let paneID = surfaceView?.paneID {
                 let title = String(cString: titlePtr)
-                if let paneID = surfaceView?.paneID {
-                    DispatchQueue.main.async {
-                        WorkspaceStore.shared.updatePaneMetadata(paneID: paneID, title: title)
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        AgentProcessMonitor.shared.titleChanged(paneID: paneID, raw: title)
+                    }
+                }
+            }
+            return true
+
+        case GHOSTTY_ACTION_PROGRESS_REPORT:
+            if let paneID = surfaceView?.paneID {
+                let state = action.action.progress_report.state
+                let active = state != GHOSTTY_PROGRESS_STATE_REMOVE
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        AgentProcessMonitor.shared.progressChanged(paneID: paneID, active: active)
                     }
                 }
             }
@@ -242,19 +254,25 @@ public final class GhosttyRuntime {
         case GHOSTTY_ACTION_RING_BELL:
             if let paneID = surfaceView?.paneID {
                 DispatchQueue.main.async {
-                    if var pane = WorkspaceStore.shared.state.panes[paneID], pane.agentCLI != .none {
-                        pane.agentState = .waitingForInput
-                        WorkspaceStore.shared.state.panes[paneID] = pane
+                    MainActor.assumeIsolated {
+                        AgentProcessMonitor.shared.bell(paneID: paneID)
                     }
                 }
             }
             return true
 
         case GHOSTTY_ACTION_DESKTOP_NOTIFICATION:
-            let title = action.action.desktop_notification.title.map { String(cString: $0) } ?? "Arcty"
+            let title = action.action.desktop_notification.title.map { String(cString: $0) } ?? ""
             let body = action.action.desktop_notification.body.map { String(cString: $0) } ?? ""
+            let paneID = surfaceView?.paneID
             DispatchQueue.main.async {
-                Self.postUserNotification(title: title, body: body)
+                MainActor.assumeIsolated {
+                    AgentProcessMonitor.shared.desktopNotification(
+                        paneID: paneID,
+                        title: title.isEmpty ? "Arcty" : title,
+                        body: body
+                    )
+                }
             }
             return true
 
@@ -527,16 +545,5 @@ public final class GhosttyRuntime {
             return true
         }
         return false
-    }
-
-    @MainActor
-    private static func postUserNotification(title: String, body: String) {
-        guard Bundle.main.bundlePath.hasSuffix(".app") else { return }
-        let content = UNMutableNotificationContent()
-        content.title = title
-        content.body = body
-        content.sound = .default
-        let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(req)
     }
 }

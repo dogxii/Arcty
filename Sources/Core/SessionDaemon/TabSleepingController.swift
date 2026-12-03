@@ -72,6 +72,7 @@ public final class TabSleepingController {
             view.sleepSurface()
         }
         lastVisibleAt.removeValue(forKey: paneID)
+        AgentProcessMonitor.shared.surfaceDetached(paneID: paneID)
     }
 
     private func sweepInactiveSurfaces() {
@@ -84,6 +85,7 @@ public final class TabSleepingController {
                 view.removeFromSuperview()
                 view.sleepSurface()
                 surfaces.removeValue(forKey: paneID)
+                AgentProcessMonitor.shared.surfaceDetached(paneID: paneID)
             }
         }
     }

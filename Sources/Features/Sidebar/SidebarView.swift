@@ -539,9 +539,33 @@ private struct SidebarTabRow: View {
         store.displayTitle(for: tab)
     }
 
-    /// Second line: git branch and, for plain shells, the job currently running (e.g. "npm").
+    /// Panes listed under the row: only for split tabs running at least one agent, where
+    /// "which Claude is which" matters.
+    private var nestedPanes: [PaneMetadata] {
+        let panes = tab.rootNode.allTerminalPaneIDs.compactMap { store.state.panes[$0] }
+        guard panes.count > 1, panes.contains(where: { $0.agentCLI != .none }) else { return [] }
+        return panes
+    }
+
+    private var activity: PaneActivity {
+        store.aggregateActivity(of: tab)
+    }
+
+    /// Second line. Agent tab: status and Claude's topic ("Needs input · Fix login bug").
+    /// Shell tab: git branch and the job currently running (e.g. "npm").
     private var subtitle: String? {
         guard let pane = primaryPane else { return nil }
+        if nestedPanes.isEmpty, pane.agentCLI != .none {
+            var parts: [String] = []
+            switch pane.activity {
+            case .waiting: parts.append("Needs input")
+            case .finished: parts.append("Done")
+            default: break
+            }
+            if let topic = pane.agentTopic { parts.append(topic) }
+            if parts.isEmpty, let branch = pane.gitBranch, !branch.isEmpty { parts.append(branch) }
+            if !parts.isEmpty { return parts.joined(separator: " · ") }
+        }
         var parts: [String] = []
         if let branch = pane.gitBranch, !branch.isEmpty { parts.append(branch) }
         if pane.agentCLI == .none, let job = pane.runningCommand { parts.append(job) }
@@ -550,6 +574,74 @@ private struct SidebarTabRow: View {
     }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            mainRow
+            if !nestedPanes.isEmpty {
+                let names = store.paneNames(in: tab)
+                ForEach(nestedPanes) { pane in
+                    nestedPaneRow(pane, name: names[pane.id] ?? pane.displayName)
+                }
+                .padding(.bottom, 2)
+            }
+        }
+    }
+
+    private func nestedPaneRow(_ pane: PaneMetadata, name: String) -> some View {
+        let focusedPaneID: String? = {
+            guard isSelected, case .terminal(let id) = tab.rootNode.content(forLeafID: tab.focusedLeafID) else { return nil }
+            return id
+        }()
+        let isFocused = focusedPaneID == pane.id
+        var detail = pane.agentTopic ?? ""
+        switch pane.activity {
+        case .waiting: detail = detail.isEmpty ? "Needs input" : "Needs input · \(detail)"
+        case .finished: detail = detail.isEmpty ? "Done" : "Done · \(detail)"
+        default: break
+        }
+        return HStack(spacing: 6) {
+            Circle()
+                .fill(Self.dotColor(pane.activity, palette: palette))
+                .frame(width: 5, height: 5)
+            Text(name)
+                .font(.system(size: 10.5, weight: isFocused ? .semibold : .regular))
+                .foregroundColor(isFocused ? palette.textPrimary.swiftUIColor : palette.textSecondary.swiftUIColor)
+                .lineLimit(1)
+                .layoutPriority(1)
+            if !detail.isEmpty {
+                Text(detail)
+                    .font(.system(size: 10.5))
+                    .foregroundColor(Self.detailColor(pane.activity, palette: palette))
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.leading, 26)
+        .padding(.trailing, 8)
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
+        .onTapGesture { store.focusPane(pane.id) }
+        .help("\(name) — \(WorkspaceStore.folderLabel(for: pane.cwd))")
+    }
+
+    static func dotColor(_ activity: PaneActivity, palette: ThemeEngine.Palette) -> Color {
+        switch activity {
+        case .working: return palette.greenRunning.swiftUIColor
+        case .waiting: return palette.amberWaiting.swiftUIColor
+        case .finished: return palette.accent.swiftUIColor
+        case .busy: return palette.textSecondary.swiftUIColor
+        case .idle: return palette.textMuted.swiftUIColor.opacity(0.55)
+        }
+    }
+
+    static func detailColor(_ activity: PaneActivity, palette: ThemeEngine.Palette) -> Color {
+        switch activity {
+        case .waiting: return palette.amberWaiting.swiftUIColor
+        case .finished: return palette.accent.swiftUIColor
+        default: return palette.textMuted.swiftUIColor
+        }
+    }
+
+    private var mainRow: some View {
         HStack(spacing: 8) {
             // Crisp 2px Arc / opencode-rune active accent pill
             RoundedRectangle(cornerRadius: 1)
@@ -565,7 +657,7 @@ private struct SidebarTabRow: View {
                         .foregroundColor(isSelected ? palette.textPrimary.swiftUIColor : palette.textSecondary.swiftUIColor)
                         .lineLimit(1)
 
-                    if let agent = primaryPane?.agentCLI, agent != .none {
+                    if nestedPanes.isEmpty, let agent = primaryPane?.agentCLI, agent != .none {
                         Text(agent.rawValue)
                             .font(.system(size: 9, weight: .semibold, design: .monospaced))
                             .foregroundColor(palette.accent.swiftUIColor)
@@ -579,14 +671,14 @@ private struct SidebarTabRow: View {
                 if let subtitle {
                     Text(subtitle)
                         .font(.system(size: 10, design: .monospaced))
-                        .foregroundColor(palette.textMuted.swiftUIColor)
+                        .foregroundColor(nestedPanes.isEmpty ? Self.detailColor(primaryPane?.activity ?? .idle, palette: palette) : palette.textMuted.swiftUIColor)
                         .lineLimit(1)
                 }
             }
 
             Spacer(minLength: 4)
 
-            if splitCount > 1 && !isHovered {
+            if splitCount > 1 && nestedPanes.isEmpty && !isHovered {
                 Text("\(splitCount)")
                     .font(.system(size: 9.5, design: .monospaced))
                     .foregroundColor(palette.textMuted.swiftUIColor)
@@ -654,19 +746,28 @@ private struct SidebarTabRow: View {
 
     @ViewBuilder
     private var statusIndicator: some View {
-        let state = primaryPane?.agentState ?? .idle
-        switch state {
-        case .waitingForInput:
+        switch activity {
+        case .waiting:
             Circle()
                 .fill(palette.amberWaiting.swiftUIColor)
                 .frame(width: 7, height: 7)
                 .shadow(color: palette.amberWaiting.swiftUIColor.opacity(0.8), radius: 3)
-        case .running:
+                .frame(width: 12)
+                .help("Waiting for your input")
+        case .finished:
+            Circle()
+                .fill(palette.accent.swiftUIColor)
+                .frame(width: 7, height: 7)
+                .frame(width: 12)
+                .help("Finished while you were away")
+        case .working:
             Circle()
                 .fill(palette.greenRunning.swiftUIColor)
                 .frame(width: 6, height: 6)
-        case .idle:
-            Image(systemName: "terminal")
+                .frame(width: 12)
+                .help("Working")
+        case .busy, .idle:
+            Image(systemName: primaryPane?.agentCLI != AgentCLI.none ? "sparkle" : "terminal")
                 .font(.system(size: 10.5))
                 .foregroundColor(isSelected ? palette.accent.swiftUIColor : palette.textMuted.swiftUIColor)
                 .frame(width: 12)
