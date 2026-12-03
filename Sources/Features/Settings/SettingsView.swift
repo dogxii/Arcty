@@ -114,9 +114,13 @@ struct SettingsView: View {
                 } icon: {
                     SectionTile(section: section)
                 }
+                // 32 pt rows, like the main window's sidebar: the default 28 crowds the tiles.
+                .padding(.vertical, DS.Space.xxs)
                 .tag(section)
             }
             .listStyle(.sidebar)
+            // There is no toolbar, so without this the first row hugs the traffic lights.
+            .contentMargins(.top, DS.Space.md, for: .scrollContent)
             .navigationSplitViewColumnWidth(196)
             .toolbar(removing: .sidebarToggle)
         } detail: {

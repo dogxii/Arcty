@@ -28,9 +28,20 @@ cp "$BIN_PATH" "$APP_BUNDLE/Contents/MacOS/${APP_NAME}"
 cp "$ROOT_DIR/Resources/AppIcon.icns" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
 cp -R "$ROOT_DIR/Resources/AgentIcons" "$APP_BUNDLE/Contents/Resources/AgentIcons"
 
-if [ -d "$ROOT_DIR/.build-deps/ghostty-1.4.0/zig-out/share/ghostty" ]; then
-    cp -R "$ROOT_DIR/.build-deps/ghostty-1.4.0/zig-out/share/ghostty" "$APP_BUNDLE/Contents/Resources/ghostty"
-fi
+# Everything Ghostty looks up under GHOSTTY_RESOURCES_DIR must ship in the bundle; a missing piece
+# only shows on machines without Ghostty.app's own resources in the environment.
+#   terminfo: shells get TERM=xterm-ghostty; without the entry zsh can't move the cursor
+#             (typed characters seem doubled, Delete and Space misdraw).
+#   themes:   `theme = …` in the user's Ghostty config silently falls back to default colors.
+GHOSTTY_SHARE="$ROOT_DIR/.build-deps/ghostty-1.4.0/zig-out/share"
+for need in ghostty/shell-integration ghostty/themes terminfo; do
+    if [ ! -d "$GHOSTTY_SHARE/$need" ]; then
+        echo "error: Ghostty resources missing ($GHOSTTY_SHARE/$need). Run ./scripts/bootstrap.sh --force." >&2
+        exit 1
+    fi
+done
+cp -R "$GHOSTTY_SHARE/ghostty" "$APP_BUNDLE/Contents/Resources/ghostty"
+cp -R "$GHOSTTY_SHARE/terminfo" "$APP_BUNDLE/Contents/Resources/terminfo"
 
 if command -v zmx >/dev/null 2>&1; then
     cp "$(command -v zmx)" "$APP_BUNDLE/Contents/Helpers/zmx"
