@@ -41,6 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             Self.applyDebugHooks(controller)
         }
         AgentLauncher.shared.refresh()
+        RemoteServer.shared.bind()
     }
 
     /// Development aid for screenshot-based UI checks, only honoured in a non-default profile:
@@ -79,6 +80,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                         SettingsWindowController.shared.show(s)
                     }
                 }
+            }
+        }
+        // `ARCTY_DEBUG_REMOTE_LINK=<file>` starts pairing and writes the arcty://pair link there.
+        if let path = env["ARCTY_DEBUG_REMOTE_LINK"], !path.isEmpty {
+            ArctySettings.shared.remoteEnabled = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                RemoteServer.shared.beginPairing()
+                try? RemoteServer.shared.pairing?.url.absoluteString.write(toFile: path, atomically: true, encoding: .utf8)
             }
         }
         if let spec = env["ARCTY_DEBUG_SETTINGS"], !spec.isEmpty {

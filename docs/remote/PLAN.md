@@ -48,9 +48,9 @@ sidebar shows. `RemoteScreen` = the VT text of the visible screen (SGR colors on
 
 ## Milestones
 
-- [ ] **M1 RemoteKit** — Noise IK + transport, framing, messages, pairing link; unit tests
+- [x] **M1 RemoteKit** — Noise IK + transport, framing, messages, pairing link; unit tests
       (round trip, tamper, wrong key, replay).
-- [ ] **M2 Mac server** — `RemoteServer` (listener, Bonjour, trusted devices, state push, screen
+- [x] **M2 Mac server** — `RemoteServer` (listener, Bonjour, trusted devices, state push, screen
       polling, input); Settings › iPhone (toggle, QR, paired devices); dev test client.
 - [ ] **M3 iOS app** — XcodeGen project in `iOS/`; pair (scan / paste / demo), Mac list with
       Bonjour discovery and reconnect; agent list ("Needs you" first, by space); pane view with
@@ -61,6 +61,20 @@ sidebar shows. `RemoteScreen` = the VT text of the visible screen (SGR colors on
       decrypted by a Notification Service Extension, so the relay sees nothing.
 - [ ] **M5 Release** — icon, screenshots, privacy policy ("no data collected"), review notes,
       TestFlight → App Store.
+
+## Testing without a phone
+
+```
+swift build --package-path RemoteKit --product arcty-remote
+open --env ARCTY_PROFILE=dev --env ARCTY_DEBUG_REMOTE_LINK=/tmp/link.txt build/Arcty.app
+R=RemoteKit/.build/debug/arcty-remote
+$R --profile /tmp/phone.json pair "$(cat /tmp/link.txt)"
+$R --profile /tmp/phone.json state            # panes, agents, activity
+$R --profile /tmp/phone.json screen <paneID>  # what the phone would show
+$R --profile /tmp/phone.json key <paneID> enter
+```
+
+The dev profile listens on 47822, the everyday app on 47821.
 
 ## Open decisions (owner)
 

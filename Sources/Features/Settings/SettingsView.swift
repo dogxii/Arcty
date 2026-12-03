@@ -40,7 +40,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 }
 
 enum SettingsSection: String, CaseIterable, Identifiable {
-    case general, appearance, agents, notifications, terminal, advanced, about
+    case general, appearance, agents, notifications, iphone, terminal, advanced, about
     var id: String { rawValue }
 
     var title: String {
@@ -49,6 +49,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .appearance: return "Appearance"
         case .agents: return "Agents"
         case .notifications: return "Notifications"
+        case .iphone: return "iPhone"
         case .terminal: return "Terminal"
         case .advanced: return "Advanced"
         case .about: return "About Arcty"
@@ -61,6 +62,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .appearance: return "paintpalette.fill"
         case .agents: return "sparkles"
         case .notifications: return "bell.badge.fill"
+        case .iphone: return "iphone"
         case .terminal: return "terminal.fill"
         case .advanced: return "slider.horizontal.3"
         case .about: return "info.circle.fill"
@@ -73,6 +75,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .appearance: return Color(nsColor: .systemPurple)
         case .agents: return Color(red: 0.85, green: 0.47, blue: 0.34) // Claude orange
         case .notifications: return Color(nsColor: .systemRed)
+        case .iphone: return Color(nsColor: .systemGreen)
         case .terminal: return Color(white: 0.18)
         case .advanced: return Color(nsColor: .systemBlue)
         case .about: return Color(nsColor: .systemTeal)
@@ -120,6 +123,7 @@ struct SettingsView: View {
         case .appearance: AppearancePane(settings: settings)
         case .agents: AgentsPane(settings: settings)
         case .notifications: NotificationsPane(settings: settings)
+        case .iphone: IPhoneSettingsPane(settings: settings)
         case .terminal: TerminalPane(settings: settings)
         case .advanced: AdvancedPane(settings: settings)
         case .about: AboutPane()
@@ -426,7 +430,7 @@ private struct AboutPane: View {
     }
 }
 
-private struct Footnote: View {
+struct Footnote: View {
     let text: String
     init(_ text: String) { self.text = text }
 

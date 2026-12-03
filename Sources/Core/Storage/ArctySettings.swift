@@ -71,6 +71,10 @@ public final class ArctySettings: ObservableObject {
     // Terminal
     @Published public var terminalPadding: Padding { didSet { set(terminalPadding.rawValue, "terminalPadding") } }
 
+    // iPhone
+    /// Arcty Remote may connect (paired phones only). Off by default.
+    @Published public var remoteEnabled: Bool { didSet { set(remoteEnabled, "remoteEnabled") } }
+
     // Advanced
     /// Background tabs release their GPU surface after this many minutes (0 = never).
     @Published public var sleepBackgroundTabsMinutes: Int { didSet { set(sleepBackgroundTabsMinutes, "sleepBackgroundTabsMinutes") } }
@@ -101,6 +105,7 @@ public final class ArctySettings: ObservableObject {
         terminalPadding = str("terminalPadding").flatMap(Padding.init) ?? .comfortable
         sleepBackgroundTabsMinutes = int("sleepBackgroundTabsMinutes", 5)
         keepClosedTabsMinutes = int("keepClosedTabsMinutes", 30)
+        remoteEnabled = bool("remoteEnabled", false)
     }
 
     private func set(_ value: Any, _ key: String) {
@@ -127,6 +132,7 @@ public final class ArctySettings: ObservableObject {
         terminalPadding = fresh.terminalPadding
         sleepBackgroundTabsMinutes = fresh.sleepBackgroundTabsMinutes
         keepClosedTabsMinutes = fresh.keepClosedTabsMinutes
+        remoteEnabled = fresh.remoteEnabled
     }
 
     /// Dev profile only: `ARCTY_DEBUG_SETTINGS="spaceTint=vivid,terminalPadding=roomy,dimInactiveSplits=false"`
@@ -144,6 +150,7 @@ public final class ArctySettings: ObservableObject {
             case "showPaneHeaders": showPaneHeaders = v == "true"
             case "nameTabsByTopic": nameTabsByTopic = v == "true"
             case "dockBadge": dockBadge = v == "true"
+            case "remoteEnabled": remoteEnabled = v == "true"
             case "hiddenAgents": hiddenAgents = Set(v.split(separator: "+").map(String.init))
             default: break
             }
@@ -168,5 +175,6 @@ public final class ArctySettings: ObservableObject {
         terminalPadding = .comfortable
         sleepBackgroundTabsMinutes = 5
         keepClosedTabsMinutes = 30
+        remoteEnabled = false
     }
 }

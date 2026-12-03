@@ -113,8 +113,10 @@ public final class ZmxSessionManager: Sendable {
     }
 
     /// Reads the current screen snapshot of a sleeping background session WITHOUT creating a GPU surface!
-    public func captureScreen(sessionName: String, scrollbackLines: Int = 0) -> String? {
+    /// `vt: true` keeps SGR colors (for Arcty Remote).
+    public func captureScreen(sessionName: String, scrollbackLines: Int = 0, vt: Bool = false) -> String? {
         var args = ["history", sessionName, "--screen"]
+        if vt { args.insert("--vt", at: 2) }
         if scrollbackLines > 0 {
             args.append(contentsOf: ["--scrollback", "\(scrollbackLines)"])
         }
