@@ -335,6 +335,43 @@ public final class GhosttyRuntime {
             }
             return true
 
+        case GHOSTTY_ACTION_START_SEARCH:
+            guard let surfaceView else { return false }
+            let needle = action.action.start_search.needle.map { String(cString: $0) }
+            DispatchQueue.main.async {
+                var state = surfaceView.searchState
+                state.isActive = true
+                if let needle, !needle.isEmpty { state.needle = needle }
+                surfaceView.searchFocusRequested = true
+                surfaceView.searchState = state
+                // Re-post even if unchanged so an already-open bar takes focus again on Cmd+F.
+                NotificationCenter.default.post(name: .arctyTerminalSearchChanged, object: surfaceView)
+            }
+            return true
+
+        case GHOSTTY_ACTION_END_SEARCH:
+            guard let surfaceView else { return false }
+            DispatchQueue.main.async {
+                surfaceView.searchState = TerminalSearchState()
+            }
+            return true
+
+        case GHOSTTY_ACTION_SEARCH_TOTAL:
+            guard let surfaceView else { return false }
+            let total = Int(action.action.search_total.total)
+            DispatchQueue.main.async {
+                surfaceView.searchState.total = total >= 0 ? total : nil
+            }
+            return true
+
+        case GHOSTTY_ACTION_SEARCH_SELECTED:
+            guard let surfaceView else { return false }
+            let selected = Int(action.action.search_selected.selected)
+            DispatchQueue.main.async {
+                surfaceView.searchState.selected = selected >= 0 ? selected : nil
+            }
+            return true
+
         case GHOSTTY_ACTION_OPEN_CONFIG:
             DispatchQueue.main.async {
                 GhosttyRuntime.shared.openConfigFile()

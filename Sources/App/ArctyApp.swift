@@ -52,6 +52,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if panels.contains("inspector"), !WorkspaceStore.shared.state.inspectorVisible { controller.toggleInspector() }
         if panels.contains("composer") { controller.toggleComposer() }
         if panels.contains("omnibar") { controller.toggleOmnibar(initialQuery: env["ARCTY_DEBUG_QUERY"] ?? "") }
+        if panels.contains("search") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                controller.findInTerminal()
+                controller.debugSearch(env["ARCTY_DEBUG_QUERY"] ?? "")
+            }
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -175,7 +181,11 @@ enum MainMenuBuilder {
             item("Cut", #selector(NSText.cut(_:)), "x"),
             item("Copy", #selector(NSText.copy(_:)), "c"),
             item("Paste", #selector(NSText.paste(_:)), "v"),
-            item("Select All", #selector(NSText.selectAll(_:)), "a")
+            item("Select All", #selector(NSText.selectAll(_:)), "a"),
+            .separator(),
+            item("Find…", #selector(MWC.findInTerminal(_:)), "f", target: c),
+            item("Find Next", #selector(MWC.findNext(_:)), "g", target: c),
+            item("Find Previous", #selector(MWC.findPrevious(_:)), "g", [.command, .shift], target: c)
         ])
 
         // View

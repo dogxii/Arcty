@@ -192,6 +192,7 @@ final class PaneChromeView: NSView {
     let leafID: String
     private(set) var contentID: String
     private var hostedView: NSView
+    private var searchBar: TerminalSearchBar?
     var onMouseDown: ((String) -> Void)?
 
     override var mouseDownCanMoveWindow: Bool { false }
@@ -204,6 +205,17 @@ final class PaneChromeView: NSView {
         wantsLayer = true
         layer?.borderWidth = 0
         addSubview(hostedView)
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(searchStateChanged(_:)),
+            name: .arctyTerminalSearchChanged,
+            object: nil
+        )
+    }
+
+    @objc private func searchStateChanged(_ note: Notification) {
+        guard let surface = note.object as? TerminalSurfaceView, surface === hostedView else { return }
+        syncSearchBar(for: surface)
     }
 
     required init?(coder: NSCoder) {
@@ -212,10 +224,36 @@ final class PaneChromeView: NSView {
 
     func setHostedView(_ newView: NSView, contentID: String) {
         hostedView.removeFromSuperview()
+        searchBar?.removeFromSuperview()
+        searchBar = nil
         self.hostedView = newView
         self.contentID = contentID
         addSubview(newView)
+        if let surface = newView as? TerminalSurfaceView, surface.searchState.isActive {
+            syncSearchBar(for: surface)
+        }
         needsLayout = true
+    }
+
+    private func syncSearchBar(for surface: TerminalSurfaceView) {
+        let state = surface.searchState
+        guard state.isActive else {
+            searchBar?.removeFromSuperview()
+            searchBar = nil
+            return
+        }
+        let bar = searchBar ?? {
+            let created = TerminalSearchBar(surfaceView: surface)
+            addSubview(created, positioned: .above, relativeTo: hostedView)
+            searchBar = created
+            needsLayout = true
+            return created
+        }()
+        bar.update(with: state)
+        if surface.searchFocusRequested {
+            surface.searchFocusRequested = false
+            bar.focusField()
+        }
     }
 
     func setFocused(_ focused: Bool, palette: ThemeEngine.Palette) {
@@ -229,6 +267,10 @@ final class PaneChromeView: NSView {
         // Comfortable breathing room so terminal text never touches borders or hairline dividers
         let insetBounds = bounds.insetBy(dx: 8, dy: 6)
         hostedView.frame = insetBounds.width > 16 && insetBounds.height > 16 ? insetBounds.integral : bounds
+        if let searchBar {
+            let width = min(340, max(220, bounds.width - 24))
+            searchBar.frame = NSRect(x: bounds.maxX - width - 12, y: bounds.maxY - 34 - 10, width: width, height: 34)
+        }
     }
 
     override func mouseDown(with event: NSEvent) {

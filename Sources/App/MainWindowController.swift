@@ -502,6 +502,23 @@ public final class MainWindowController: NSWindowController {
         GhosttyRuntime.shared.reloadConfig()
     }
 
+    @objc public func findInTerminal(_ sender: Any? = nil) {
+        focusedSurfaceView()?.performBindingAction("start_search")
+    }
+
+    /// Debug hook: runs a search in the focused pane (see AppDelegate.applyDebugHooks).
+    public func debugSearch(_ text: String) {
+        focusedSurfaceView()?.performBindingAction("search:\(text)")
+    }
+
+    @objc public func findNext(_ sender: Any? = nil) {
+        focusedSurfaceView()?.performBindingAction("navigate_search:next")
+    }
+
+    @objc public func findPrevious(_ sender: Any? = nil) {
+        focusedSurfaceView()?.performBindingAction("navigate_search:previous")
+    }
+
     @objc public func increaseFontSize(_ sender: Any? = nil) {
         focusedSurfaceView()?.performBindingAction("increase_font_size:1")
     }

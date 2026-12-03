@@ -21,6 +21,16 @@ public final class TerminalSurfaceView: NSView {
     public var onSurfaceExited: ((String) -> Void)?
     public var hoveredLinkURL: String?
 
+    /// Ghostty-driven find state; PaneChromeView shows a TerminalSearchBar while active.
+    public var searchState = TerminalSearchState() {
+        didSet {
+            guard searchState != oldValue else { return }
+            NotificationCenter.default.post(name: .arctyTerminalSearchChanged, object: self)
+        }
+    }
+    /// Set when Ghostty asks to (re)open search, so the bar grabs keyboard focus.
+    var searchFocusRequested = false
+
     private var markedText = NSMutableAttributedString()
     private var keyTextAccumulator: [String]?
     private var trackingArea: NSTrackingArea?
