@@ -20,6 +20,8 @@ final class FileTreeModel: ObservableObject {
     @Published var selected: URL?
     /// Bumped when loaded folder contents change, so views that read `images(in:)` refresh.
     @Published private(set) var contentVersion = 0
+    /// A revealed row the tree should scroll to once it is on screen and loaded.
+    @Published var scrollTarget: String?
     private(set) var projectRoot: URL?
     private(set) var expanded: Set<String> = []
     private var children: [String: [Row]] = [:]
@@ -34,7 +36,14 @@ final class FileTreeModel: ObservableObject {
         guard url.path != projectRoot?.path || root == nil else { return }
         let wasHome = !isAway
         projectRoot = url
-        if wasHome || root == nil { switchRoot(to: url) }
+        // The project root can arrive after a reveal (git answers later than the pane's folder,
+        // or the old pane's root was used): keep what was revealed open and selected in the new
+        // root, coming home if it turns out to be inside the project after all.
+        let keep = selected
+        let keepIsInside = keep.map { Self.contains(url, $0) } ?? false
+        guard wasHome || root == nil || keepIsInside else { return }
+        switchRoot(to: url)
+        if let keep, Self.contains(url, keep) { reveal(keep) }
     }
 
     func backToProject() {
@@ -66,6 +75,7 @@ final class FileTreeModel: ObservableObject {
         }
         expanded.formUnion(folders)
         selected = url.path == root.path ? nil : url
+        scrollTarget = selected?.path
         let missing = ([root.path] + folders).filter { children[$0] == nil }
         if !missing.isEmpty { load(missing) }
         rebuild()
@@ -119,7 +129,16 @@ final class FileTreeModel: ObservableObject {
     /// Re-reads the open folders (agents add and delete files behind our back).
     func refresh() {
         guard let root else { return }
-        load([root.path] + expanded.sorted())
+        // Only folders on screen: an open folder inside a closed one isn't listed again.
+        let visible = expanded.filter { folder in
+            var cursor = URL(fileURLWithPath: folder).deletingLastPathComponent()
+            while cursor.path.count > root.path.count {
+                guard expanded.contains(cursor.path) else { return false }
+                cursor = cursor.deletingLastPathComponent()
+            }
+            return true
+        }
+        load([root.path] + visible.sorted())
     }
 
     /// One spelling per file: `/tmp/x` and `/private/tmp/x` (git reports the latter, shells
@@ -128,7 +147,7 @@ final class FileTreeModel: ObservableObject {
         url.standardizedFileURL.resolvingSymlinksInPath()
     }
 
-    static func isImage(_ url: URL) -> Bool {
+    nonisolated static func isImage(_ url: URL) -> Bool {
         ["png", "jpg", "jpeg", "gif", "webp", "heic", "tiff", "bmp", "svg"].contains(url.pathExtension.lowercased())
     }
 
@@ -149,21 +168,25 @@ final class FileTreeModel: ObservableObject {
     }
 
     private func load(_ folders: [String]) {
+        guard let root else { return }
         let gen = generation
+        let rootDepth = root.pathComponents.count
         Task.detached(priority: .userInitiated) {
-            var listed: [String: [URL: Bool]] = [:]
-            for folder in folders { listed[folder] = Self.list(folder) }
+            // Listing and sorting (slow for big folders) stay off the main thread.
+            var listed: [String: [Row]] = [:]
+            for folder in folders {
+                let depth = URL(fileURLWithPath: folder).pathComponents.count - rootDepth
+                listed[folder] = Self.list(folder)
+                    .map { Row(url: $0.key, depth: depth, isDirectory: $0.value) }
+                    .sorted { a, b in
+                        if a.isDirectory != b.isDirectory { return a.isDirectory }
+                        return a.url.lastPathComponent.localizedStandardCompare(b.url.lastPathComponent) == .orderedAscending
+                    }
+            }
             await MainActor.run { [weak self] in
                 guard let self, gen == self.generation else { return }
                 var changed = false
-                for (folder, entries) in listed {
-                    let depth = self.depth(of: folder)
-                    let rows = entries
-                        .map { Row(url: $0.key, depth: depth, isDirectory: $0.value) }
-                        .sorted { a, b in
-                            if a.isDirectory != b.isDirectory { return a.isDirectory }
-                            return a.url.lastPathComponent.localizedStandardCompare(b.url.lastPathComponent) == .orderedAscending
-                        }
+                for (folder, rows) in listed {
                     if self.children[folder] != rows {
                         self.children[folder] = rows
                         changed = true
@@ -173,11 +196,6 @@ final class FileTreeModel: ObservableObject {
                 if changed || self.rows.isEmpty { self.rebuild() }
             }
         }
-    }
-
-    private func depth(of folder: String) -> Int {
-        guard let root else { return 0 }
-        return URL(fileURLWithPath: folder).pathComponents.count - root.pathComponents.count
     }
 
     private func rebuild() {

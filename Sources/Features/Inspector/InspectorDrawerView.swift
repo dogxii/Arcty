@@ -113,6 +113,7 @@ public struct InspectorDrawerView: View {
         .onAppear {
             if store.requestedInspectorTab == 1 { activeTab = .files }
             if let pending = store.fileReveal { reveal(pending.url) }
+            consumeRequests()
             refreshCurrentTab()
         }
         .onChange(of: activeCwd) { _, _ in refreshCurrentTab() }
@@ -130,7 +131,9 @@ public struct InspectorDrawerView: View {
             refreshCurrentTab()
         }
         .onChange(of: store.fileReveal) { _, request in
-            if let request { reveal(request.url) }
+            guard let request else { return }
+            reveal(request.url)
+            consumeRequests()
         }
     }
 
@@ -434,10 +437,25 @@ public struct InspectorDrawerView: View {
     }
 
     /// ⌘-clicked path (or another reveal request): the Files tab, showing it.
+    /// One-shot: reopening the inspector later starts on Changes, not on the last ⌘-click.
+    private func consumeRequests() {
+        if store.fileReveal != nil { store.fileReveal = nil }
+        if store.requestedInspectorTab != 0 { store.requestedInspectorTab = 0 }
+    }
+
     private func reveal(_ url: URL) {
         withAnimation(DS.spring) { activeTab = .files }
-        fileTree.setProjectRoot(repoSnapshot?.repoRoot ?? activeCwd)
+        // Show it at once under what we know; the pane's real repo root (git answers a moment
+        // later, and the snapshot may still be the previous pane's) follows and keeps it revealed.
+        let cwd = activeCwd
+        fileTree.setProjectRoot(repoSnapshot?.repoRoot ?? cwd)
         fileTree.reveal(url)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let root = GitWorktreeService.repoRoot(for: cwd) ?? cwd
+            DispatchQueue.main.async {
+                if cwd == self.activeCwd { self.fileTree.setProjectRoot(root) }
+            }
+        }
     }
 
     private func filesContent(palette p: ThemeEngine.Palette) -> some View {

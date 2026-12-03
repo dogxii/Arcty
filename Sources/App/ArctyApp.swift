@@ -61,6 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     private static func debugType(_ keys: String, in window: NSWindow?) {
         guard let window, let view = window.firstResponder as? NSView else { return }
+        FileHandle.standardError.write(Data("ARCTY_DEBUG_TYPE → \(type(of: view))\n".utf8))
         let letters = "asdfhgzxcv_bqweryt123465=97-80]ou[ip_lj'k;\\,/nm."
         for (i, ch) in keys.enumerated() {
             let (chars, code): (String, UInt16) = {

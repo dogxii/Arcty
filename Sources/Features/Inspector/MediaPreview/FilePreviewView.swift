@@ -5,18 +5,35 @@ import SwiftUI
 
 /// One file, previewed natively and reloaded as agents rewrite it: images fit to the pane
 /// (click for Quick Look), Markdown rendered, everything else through Quick Look.
+///
+/// Files are read and images decoded (downsampled) off the main thread, once per change of the
+/// file, not on every render: the inspector re-renders whenever any pane's state changes.
 struct FilePreviewView: View {
     let url: URL
     let palette: ThemeEngine.Palette
     var onQuickLook: () -> Void = {}
 
-    @State private var reloadToken = UUID()
+    private enum Content {
+        case image(NSImage)
+        case markdown(String)
+        case other
+    }
+
+    private struct LoadKey: Equatable {
+        let url: URL
+        let version: Int
+    }
+
+    @State private var content: Content?
+    @State private var loadedURL: URL?
+    @State private var version = 0
+    @State private var reloadScheduled = false
     @State private var watcher = FileChangeWatcher()
 
     var body: some View {
-        let ext = url.pathExtension.lowercased()
         Group {
-            if FileTreeModel.isImage(url), let image = NSImage(contentsOf: url) {
+            switch loadedURL == url ? content : nil {
+            case .image(let image):
                 Image(nsImage: image)
                     .resizable()
                     .interpolation(.high)
@@ -27,26 +44,75 @@ struct FilePreviewView: View {
                     .contentShape(Rectangle())
                     .onTapGesture(perform: onQuickLook)
                     .help("Click or press Space for Quick Look")
-            } else if ext == "md", let text = try? String(contentsOf: url, encoding: .utf8) {
+            case .markdown(let text):
                 MarkdownBlockView(markdown: text, palette: palette)
-            } else {
+            case .other:
                 QuickLookRepresentable(url: url)
+            case nil:
+                Color.clear
             }
         }
-        .id(reloadToken)
+        .task(id: LoadKey(url: url, version: version)) {
+            let target = url
+            let loaded = await Task.detached(priority: .userInitiated) { Self.load(target) }.value
+            guard !Task.isCancelled else { return }
+            content = loaded
+            loadedURL = target
+        }
         .onAppear(perform: startWatching)
         .onChange(of: url) { _, _ in startWatching() }
         .onDisappear { watcher.stop() }
     }
 
+    /// Agents often save by writing a new file and renaming it over the old one, which ends the
+    /// watch on the old inode: every change re-arms the watch on whatever is at the path now.
+    /// Bursts of events collapse into one reload.
     private func startWatching() {
         watcher.watch(url: url) {
-            DispatchQueue.main.async { reloadToken = UUID() }
+            DispatchQueue.main.async {
+                guard !reloadScheduled else { return }
+                reloadScheduled = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                    reloadScheduled = false
+                    version &+= 1
+                    startWatching()
+                }
+            }
         }
     }
 
+    nonisolated private static func load(_ url: URL) -> Content {
+        if FileTreeModel.isImage(url), let image = downsampled(url) { return .image(image) }
+        if url.pathExtension.lowercased() == "md", let text = try? String(contentsOf: url, encoding: .utf8) {
+            return .markdown(text)
+        }
+        return .other
+    }
+
+    /// At most 2560 px on the long side (plenty for the inspector; Quick Look has the original),
+    /// at the image's own point size so a 2× screenshot shows at 1×, not doubled.
+    nonisolated private static func downsampled(_ url: URL) -> NSImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let w = props[kCGImagePropertyPixelWidth] as? Int,
+              let h = props[kCGImagePropertyPixelHeight] as? Int else {
+            return NSImage(contentsOf: url) // SVG
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 2560
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        let dpi = (props[kCGImagePropertyDPIWidth] as? Double).flatMap { $0 > 0 ? $0 : nil } ?? 72
+        let scale = 72 / dpi
+        let oriented = (props[kCGImagePropertyOrientation] as? Int ?? 1) >= 5 // rotated 90°
+        let size = NSSize(width: Double(oriented ? h : w) * scale, height: Double(oriented ? w : h) * scale)
+        return NSImage(cgImage: cg, size: size)
+    }
+
     /// "1440 × 900" for images, nil otherwise; read from the header, not the pixels.
-    static func pixelSize(of url: URL) -> String? {
+    nonisolated static func pixelSize(of url: URL) -> String? {
         guard FileTreeModel.isImage(url),
               let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
@@ -163,7 +229,9 @@ struct QuickLookRepresentable: NSViewRepresentable {
 @MainActor
 final class QuickLook: NSObject, QLPreviewPanelDataSource {
     static let shared = QuickLook()
-    private var items: [URL] = []
+    /// Read by the panel's callbacks, whatever thread they come on; only replaced while the
+    /// panel is closed.
+    nonisolated(unsafe) private var items: [URL] = []
 
     /// Opens on `items[index]`; a second press closes it, like Finder.
     func toggle(_ items: [URL], at index: Int) {
@@ -173,17 +241,18 @@ final class QuickLook: NSObject, QLPreviewPanelDataSource {
             return
         }
         self.items = items
-        panel.dataSource = self
+        // The main window takes control of the panel as it opens (beginPreviewPanelControl).
+        panel.makeKeyAndOrderFront(nil)
+        if panel.dataSource == nil { panel.dataSource = self } // no controller in the chain
         panel.reloadData()
         panel.currentPreviewItemIndex = max(0, min(index, items.count - 1))
-        panel.makeKeyAndOrderFront(nil)
     }
 
     nonisolated func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int {
-        MainActor.assumeIsolated { items.count }
+        items.count
     }
 
     nonisolated func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! {
-        MainActor.assumeIsolated { items[index] as NSURL }
+        items.indices.contains(index) ? items[index] as NSURL : nil
     }
 }

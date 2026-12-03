@@ -19,6 +19,8 @@ struct FileTreeView: View {
     @FocusState private var treeFocused: Bool
     @AppStorage("filesTreeFraction") private var treeFraction: Double = 0.42
     @State private var dragStartFraction: Double?
+    /// "1440 × 900" for the previewed image, read off the main thread: (path, label).
+    @State private var imageSize: (path: String, label: String)?
     private static let rowHeight: CGFloat = 28
 
     private enum Detail {
@@ -117,6 +119,11 @@ struct FileTreeView: View {
                 guard let url else { return }
                 withAnimation(DS.quickEase) { proxy.scrollTo(url.path) }
             }
+            // A ⌘-clicked file: scroll to it once its row exists (the tree may still be loading,
+            // or only just appearing).
+            .onAppear { scrollToTarget(proxy) }
+            .onChange(of: model.rows) { _, _ in scrollToTarget(proxy) }
+            .onChange(of: model.scrollTarget) { _, _ in scrollToTarget(proxy) }
         }
         .focusable()
         .focused($treeFocused)
@@ -209,6 +216,12 @@ struct FileTreeView: View {
         .accessibilityAction { click(row) }
     }
 
+    private func scrollToTarget(_ proxy: ScrollViewProxy) {
+        guard let target = model.scrollTarget, model.rows.contains(where: { $0.id == target }) else { return }
+        model.scrollTarget = nil
+        DispatchQueue.main.async { proxy.scrollTo(target, anchor: .center) }
+    }
+
     private func click(_ row: FileTreeModel.Row) {
         treeFocused = true
         model.selected = row.url
@@ -223,9 +236,8 @@ struct FileTreeView: View {
             .frame(height: 1)
             .padding(.vertical, DS.Space.xs)
             .contentShape(Rectangle())
-            .onHover { inside in
-                if inside { NSCursor.resizeUpDown.push() } else { NSCursor.pop() }
-            }
+            // set(), not push/pop: the divider can vanish under the pointer and never get the exit.
+            .onHover { inside in (inside ? NSCursor.resizeUpDown : NSCursor.arrow).set() }
             .gesture(DragGesture(minimumDistance: 1)
                 .onChanged { value in
                     let start = dragStartFraction ?? treeFraction
@@ -247,8 +259,8 @@ struct FileTreeView: View {
                         .foregroundColor(p.textPrimary.swiftUIColor)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    if let size = FilePreviewView.pixelSize(of: url) {
-                        Text(verbatim: size)
+                    if let size = imageSize, size.path == url.path {
+                        Text(verbatim: size.label)
                             .font(DS.ui(DS.Text.caption).monospacedDigit())
                             .foregroundColor(p.textMuted.swiftUIColor)
                             .lineLimit(1)
@@ -260,6 +272,10 @@ struct FileTreeView: View {
                 }
                 .padding(.horizontal, DS.Space.lg)
                 .frame(height: 32)
+                .task(id: url) {
+                    let label = await Task.detached(priority: .utility) { FilePreviewView.pixelSize(of: url) }.value
+                    imageSize = label.map { (url.path, $0) }
+                }
                 FilePreviewView(url: url, palette: p) { quickLook(url) }
             }
         case .images(let folder, let images):
