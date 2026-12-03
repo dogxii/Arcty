@@ -3,7 +3,7 @@ import SwiftUI
 /// Commands the Omnibar can run; executed by MainWindowController.
 public enum OmnibarCommand: String, CaseIterable, Identifiable, Sendable {
     case newTab, newSpace, newWorktree, splitRight, splitDown, closePane, reopenClosedTab, renameTab, renamePane, jumpToAttention
-    case saveBlueprint, toggleSidebar, toggleInspector, toggleComposer
+    case saveBlueprint, toggleSidebar, toggleInspector
     case settings, biggerText, smallerText, resetText, openConfig, reloadConfig
 
     public var id: String { rawValue }
@@ -32,7 +32,6 @@ public enum OmnibarCommand: String, CaseIterable, Identifiable, Sendable {
         case .saveBlueprint: return "Save Tab as Blueprint…"
         case .toggleSidebar: return "Show or Hide Sidebar"
         case .toggleInspector: return "Show or Hide Inspector"
-        case .toggleComposer: return "Prompt Composer…"
         case .settings: return "Settings…"
         case .biggerText: return "Bigger Text"
         case .smallerText: return "Smaller Text"
@@ -57,7 +56,6 @@ public enum OmnibarCommand: String, CaseIterable, Identifiable, Sendable {
         case .saveBlueprint: return "square.split.2x2"
         case .toggleSidebar: return "sidebar.left"
         case .toggleInspector: return "sidebar.right"
-        case .toggleComposer: return "text.bubble"
         case .settings: return "gearshape"
         case .biggerText: return "textformat.size.larger"
         case .smallerText: return "textformat.size.smaller"
@@ -80,7 +78,6 @@ public enum OmnibarCommand: String, CaseIterable, Identifiable, Sendable {
         case .jumpToAttention: return "⌘J"
         case .toggleSidebar: return "⌘B"
         case .toggleInspector: return "⌘\\"
-        case .toggleComposer: return "⌘E"
         case .biggerText: return "⌘="
         case .smallerText: return "⌘-"
         case .resetText: return "⌘0"
@@ -106,7 +103,6 @@ public enum OmnibarCommand: String, CaseIterable, Identifiable, Sendable {
         case .jumpToAttention: return "waiting done finished claude codex agent next notification"
         case .saveBlueprint: return "layout template"
         case .toggleInspector: return "diff review git preview changes toggle show hide"
-        case .toggleComposer: return "prompt multiline input"
         case .biggerText, .smallerText, .resetText: return "font zoom"
         case .settings: return "preferences options configure notifications agents padding tint"
         case .openConfig, .reloadConfig: return "settings preferences theme font ghostty"

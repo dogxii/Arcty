@@ -85,7 +85,7 @@ public final class ZmxSessionManager: Sendable {
         return nil
     }
 
-    /// Sends raw bytes to a live zmx session (used by Cmd+E Prompt Composer & Diff `@file#L10-20` injection).
+    /// Sends raw bytes to a live zmx session (used by Diff `@file#L10-20` injection).
     @discardableResult
     public func sendText(_ text: String, to sessionName: String, bracketedPaste: Bool = false) -> Bool {
         guard let zmx = executablePath else { return false }

@@ -60,16 +60,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     /// Development aid for screenshot-based UI checks, only honoured in a non-default profile:
-    /// `ARCTY_DEBUG_SHOW=omnibar,inspector,composer` opens those panels at launch (`jump` runs ⌘J
+    /// `ARCTY_DEBUG_SHOW=omnibar,inspector,files` opens those panels at launch (`jump` runs ⌘J
     /// after 14 s) and
     /// `ARCTY_DEBUG_QUERY` pre-fills the Omnibar.
     private static func applyDebugHooks(_ controller: MainWindowController) {
         guard AppProfile.name != nil else { return }
         let env = ProcessInfo.processInfo.environment
         let panels = Set((env["ARCTY_DEBUG_SHOW"] ?? "").split(separator: ",").map(String.init))
-        if panels.contains("files") { WorkspaceStore.shared.requestedInspectorTab = 2 }
+        if panels.contains("files") { WorkspaceStore.shared.requestedInspectorTab = 1 }
+        // `ARCTY_DEBUG_REVEAL=<path>` acts like ⌘-clicking that path in the terminal.
+        if let path = env["ARCTY_DEBUG_REVEAL"], !path.isEmpty {
+            _ = GhosttyRuntime.openLinkOrLocalPath(path)
+        }
         if panels.contains("inspector") || panels.contains("files"), !WorkspaceStore.shared.state.inspectorVisible { controller.toggleInspector() }
-        if panels.contains("composer") { controller.toggleComposer() }
         if panels.contains("rename") { controller.renameActiveTab() }
         if panels.contains("split") { controller.splitHorizontal() }
         if panels.contains("omnibar") { controller.toggleOmnibar(initialQuery: env["ARCTY_DEBUG_QUERY"] ?? "") }
@@ -200,7 +203,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 /// Standard macOS menu bar. Tab and pane commands target the window controller directly so their
 /// shortcuts work no matter which view has focus (its `validateMenuItem` turns them off while
 /// another window, like Settings, is in front); Edit/Window items go through the responder chain
-/// so text fields (Omnibar, rename sheets, Composer) get Undo/Cut/Copy/Paste as expected.
+/// so text fields (Omnibar, rename sheets) get Undo/Cut/Copy/Paste as expected.
 @MainActor
 enum MainMenuBuilder {
     static func build(controller: MainWindowController) -> NSMenu {
@@ -291,7 +294,6 @@ enum MainMenuBuilder {
         fileItems += [
             .separator(),
             item("Omnibar…", #selector(MWC.toggleOmnibar(_:)), "l", target: c),
-            item("Prompt Composer…", #selector(MWC.toggleComposer(_:)), "e", target: c)
         ]
         _ = submenu("File", fileItems)
 

@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Main macOS window orchestrating Arcty's opencode-rune × Arc layout:
 /// [ 38px Unified Draggable TopBar (Traffic lights + Branch + Omnibar + Splits + Inspector) ]
-/// [ Left Sidebar (resizable 170..380px, Cmd+B) ] | [ Center SplitContainer + Optional Cmd+E Composer ] | [ Right Inspector (resizable 280..720px, Cmd+\) ]
+/// [ Left Sidebar (resizable 170..380px, Cmd+B) ] | [ Center SplitContainer ] | [ Right Inspector (resizable 280..720px, Cmd+\) ]
 @MainActor
 public final class MainWindowController: NSWindowController {
     private let store = WorkspaceStore.shared
@@ -42,7 +42,6 @@ public final class MainWindowController: NSWindowController {
     private let spaceTintView = NSView()
     private var lastSpaceTintKey: String?
     private let splitContainer = SplitContainerView()
-    private var composerHost: NSHostingView<PromptComposerView>?
     private let rightDivider = HairlineDividerView(splitID: "inspector", axis: .horizontal)
     private var inspectorHost: NSHostingView<InspectorDrawerView>?
     private var omnibarBackdrop: DismissibleBackdropView?
@@ -50,8 +49,6 @@ public final class MainWindowController: NSWindowController {
     private var cancellables: Set<AnyCancellable> = []
     private var lastRenderKey: RenderKey?
     private var lastPanelKey: PanelKey?
-    private var composerDraft: String = ""
-    private var isComposerVisible: Bool = false
     private var isOmnibarVisible: Bool = false
 
     private let topBarHeight: CGFloat = 38
@@ -111,7 +108,6 @@ public final class MainWindowController: NSWindowController {
             onOpenOmnibar: { [weak self] in self?.toggleOmnibar() },
             onSplitHorizontal: { [weak self] in self?.splitHorizontal() },
             onSplitVertical: { [weak self] in self?.splitVertical() },
-            onToggleComposer: { [weak self] in self?.toggleComposer() },
             onToggleInspector: { [weak self] in self?.toggleInspector() }
         )
         topBar.onJumpToAttention = { [weak self] in self?.jumpToAttention() }
@@ -263,7 +259,7 @@ public final class MainWindowController: NSWindowController {
         }
         GhosttyRuntime.shared.onOpenLocalFile = { [weak self] url, _ in
             guard let self else { return }
-            self.store.openFileInPreview(url)
+            self.store.revealInFiles(url)
             self.syncInspectorVisibility()
             self.layoutZones()
         }
@@ -454,11 +450,7 @@ public final class MainWindowController: NSWindowController {
         stageShadow.frame = stageFrame
         let stageHeight = stageFrame.height
 
-        let composerH: CGFloat = isComposerVisible ? 156 : 0
-        if let composerHost, isComposerVisible {
-            composerHost.frame = NSRect(x: 0, y: 0, width: centerW, height: composerH)
-        }
-        splitContainer.frame = NSRect(x: 0, y: composerH, width: centerW, height: max(80, stageHeight - composerH))
+        splitContainer.frame = NSRect(x: 0, y: 0, width: centerW, height: max(80, stageHeight))
 
         if let omnibarBackdrop {
             omnibarBackdrop.frame = bounds
@@ -679,7 +671,7 @@ public final class MainWindowController: NSWindowController {
     }
 
     public func focusActiveTerminal() {
-        guard !isOmnibarVisible, !isComposerVisible, let tab = store.activeTab else { return }
+        guard !isOmnibarVisible, let tab = store.activeTab else { return }
         let targetPaneID: String?
         if case .terminal(let paneID) = tab.rootNode.content(forLeafID: tab.focusedLeafID) {
             targetPaneID = paneID
@@ -918,44 +910,6 @@ public final class MainWindowController: NSWindowController {
         layoutZones()
     }
 
-    @objc public func toggleComposer(_ sender: Any? = nil) {
-        isComposerVisible.toggle()
-        topBarUIState.isComposerVisible = isComposerVisible
-        if isComposerVisible {
-            rebuildComposerHost()
-        } else {
-            composerHost?.removeFromSuperview()
-            composerHost = nil
-            focusActiveTerminal()
-        }
-        layoutZones()
-    }
-
-    private func rebuildComposerHost() {
-        composerHost?.removeFromSuperview()
-        let pane = store.focusedTerminalPane()
-        let label = pane.map { "\($0.agentCLI == .none ? "Terminal" : $0.agentCLI.displayName) · \(WorkspaceStore.folderLabel(for: $0.cwd))" } ?? "Focused pane"
-        let view = PromptComposerView(
-            theme: theme,
-            initialDraft: composerDraft,
-            targetLabel: label,
-            onSend: { [weak self] text, submit in
-                self?.composerDraft = ""
-                self?.injectIntoFocusedPane(text, submit: submit)
-                self?.toggleComposer()
-            },
-            onDismiss: { [weak self] in
-                self?.toggleComposer()
-            },
-            onDraftChange: { [weak self] draft in
-                self?.composerDraft = draft
-            }
-        )
-        let host = NSHostingView(rootView: view)
-        composerHost = host
-        centerContainer.addSubview(host)
-    }
-
     @objc public func toggleOmnibar(_ sender: Any? = nil) {
         toggleOmnibar(initialQuery: "")
     }
@@ -1017,7 +971,6 @@ public final class MainWindowController: NSWindowController {
             if let tabID = store.state.activeTabID { promptSaveBlueprint(tabID) }
         case .toggleSidebar: toggleSidebar()
         case .toggleInspector: toggleInspector()
-        case .toggleComposer: toggleComposer()
         case .biggerText: increaseFontSize()
         case .smallerText: decreaseFontSize()
         case .resetText: resetFontSize()
@@ -1259,9 +1212,6 @@ extension MainWindowController: NSMenuItemValidation {
             return mainIsKey
         case #selector(toggleInspector(_:)):
             menuItem.title = store.state.inspectorVisible ? "Hide Inspector" : "Show Inspector"
-            return mainIsKey
-        case #selector(toggleComposer(_:)):
-            menuItem.title = isComposerVisible ? "Hide Prompt Composer" : "Prompt Composer…"
             return mainIsKey
         case #selector(focusPrevSplit(_:)), #selector(focusNextSplit(_:)):
             return mainIsKey && splitCount > 1

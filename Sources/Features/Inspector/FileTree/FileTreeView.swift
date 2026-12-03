@@ -1,165 +1,152 @@
 import AppKit
 import SwiftUI
 
-/// The project's files, as a tree that loads a folder only when it is opened (a monorepo costs
-/// what you look at, not what it holds). Files git sees as changed are tinted like the Changes
-/// tab, and their folders carry a dot, so "what did the agent touch?" is visible at a glance.
-@MainActor
-final class FileTreeModel: ObservableObject {
-    struct Row: Identifiable, Equatable {
-        let url: URL
-        let depth: Int
-        let isDirectory: Bool
-        var id: String { url.path }
-    }
-
-    @Published private(set) var rows: [Row] = []
-    @Published private(set) var root: URL?
-    private(set) var expanded: Set<String> = []
-    private var children: [String: [Row]] = [:]
-    private var generation = 0
-
-    /// Shows `path`'s tree; keeps what's open when it's the same root.
-    func setRoot(_ path: String) {
-        let url = URL(fileURLWithPath: path).standardizedFileURL
-        guard url != root else { return }
-        root = url
-        expanded = []
-        children = [:]
-        rows = []
-        generation += 1
-        load([url.path])
-    }
-
-    func toggle(_ row: Row) {
-        guard row.isDirectory else { return }
-        if expanded.remove(row.url.path) == nil {
-            expanded.insert(row.url.path)
-            if children[row.url.path] == nil { return load([row.url.path]) }
-        }
-        rebuild()
-    }
-
-    /// Re-reads the open folders (agents add and delete files behind our back).
-    func refresh() {
-        guard let root else { return }
-        load([root.path] + expanded.sorted())
-    }
-
-    private func load(_ folders: [String]) {
-        let gen = generation
-        Task.detached(priority: .userInitiated) {
-            var listed: [String: [URL: Bool]] = [:]
-            for folder in folders { listed[folder] = Self.list(folder) }
-            await MainActor.run { [weak self] in
-                guard let self, gen == self.generation else { return }
-                var changed = false
-                for (folder, entries) in listed {
-                    let depth = self.depth(of: folder)
-                    let rows = entries
-                        .map { Row(url: $0.key, depth: depth, isDirectory: $0.value) }
-                        .sorted { a, b in
-                            if a.isDirectory != b.isDirectory { return a.isDirectory }
-                            return a.url.lastPathComponent.localizedStandardCompare(b.url.lastPathComponent) == .orderedAscending
-                        }
-                    if self.children[folder] != rows {
-                        self.children[folder] = rows
-                        changed = true
-                    }
-                }
-                if changed || self.rows.isEmpty { self.rebuild() }
-            }
-        }
-    }
-
-    private func depth(of folder: String) -> Int {
-        guard let root else { return 0 }
-        return URL(fileURLWithPath: folder).pathComponents.count - root.pathComponents.count
-    }
-
-    private func rebuild() {
-        guard let root else { return }
-        var out: [Row] = []
-        func add(_ folder: String) {
-            for row in children[folder] ?? [] {
-                out.append(row)
-                if row.isDirectory, expanded.contains(row.url.path) { add(row.url.path) }
-            }
-        }
-        add(root.path)
-        if out != rows { rows = out }
-    }
-
-    /// One folder's entries: name → is a directory. Skips only what nobody browses.
-    nonisolated private static func list(_ folder: String) -> [URL: Bool] {
-        let url = URL(fileURLWithPath: folder)
-        let keys: [URLResourceKey] = [.isDirectoryKey, .isPackageKey]
-        guard let items = try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: keys) else { return [:] }
-        var out: [URL: Bool] = [:]
-        for item in items where !hidden.contains(item.lastPathComponent) {
-            let values = try? item.resourceValues(forKeys: Set(keys))
-            out[item] = (values?.isDirectory ?? false) && !(values?.isPackage ?? false)
-        }
-        return out
-    }
-
-    nonisolated private static let hidden: Set<String> = [".git", ".DS_Store"]
-}
-
+/// The Files tab: the tree on top, what's selected underneath, so browsing never leaves the
+/// tree. A file shows its preview; a folder with images shows them all as a grid. ↑ / ↓ move
+/// through the tree (the preview follows), ← / → close and open folders, Space is Quick Look,
+/// a double-click opens the file in its own app.
+///
+/// Files git sees as changed are tinted like the Changes tab, and their folders carry a dot, so
+/// "what did the agent touch?" is visible at a glance.
 struct FileTreeView: View {
     @ObservedObject var model: FileTreeModel
     let palette: ThemeEngine.Palette
     /// Repo-relative path → git status ("M", "A", "??"…), from the Changes tab's snapshot.
     let changes: [String: String]
     let repoRoot: String?
-    let onOpen: (URL) -> Void
     let onSendToAgent: (URL) -> Void
 
-    @State private var selected: String?
+    @FocusState private var treeFocused: Bool
+    @AppStorage("filesTreeFraction") private var treeFraction: Double = 0.42
+    @State private var dragStartFraction: Double?
+    private static let rowHeight: CGFloat = 28
+
+    private enum Detail {
+        case file(URL)
+        case images(folder: URL, [URL])
+    }
+
+    /// What the lower half shows, if anything.
+    private var detail: Detail? {
+        _ = model.contentVersion
+        if let selected = model.selected {
+            let isDirectory = model.selectedRow?.isDirectory
+                ?? ((try? selected.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false)
+            if !isDirectory { return .file(selected) }
+            if let images = model.images(in: selected), !images.isEmpty { return .images(folder: selected, images) }
+            return nil
+        }
+        // A revealed folder with nothing selected: its images, if it has any.
+        if model.isAway, let root = model.root, let images = model.images(in: root), !images.isEmpty {
+            return .images(folder: root, images)
+        }
+        return nil
+    }
 
     var body: some View {
         let p = palette
         VStack(spacing: 0) {
-            if let root = model.root {
-                HStack(spacing: DS.Space.sm) {
-                    Image(systemName: "folder")
-                        .font(.system(size: 12))
-                        .foregroundColor(p.textMuted.swiftUIColor)
-                    Text(root.lastPathComponent)
-                        .font(DS.ui(DS.Text.small, .semibold))
-                        .foregroundColor(p.textPrimary.swiftUIColor)
-                        .lineLimit(1)
-                    Spacer()
-                    Button {
-                        NSWorkspace.shared.activateFileViewerSelecting([root])
-                    } label: {
-                        Image(systemName: "arrow.up.forward.app")
-                            .font(.system(size: 11, weight: .medium))
-                            .frame(width: 22, height: 22)
+            if let root = model.root { header(root, palette: p) }
+            GeometryReader { geo in
+                let detail = detail
+                // A short tree hugs its rows instead of leaving a gap above the preview.
+                let rowsHeight = CGFloat(model.rows.count) * Self.rowHeight + DS.Space.md
+                VStack(spacing: 0) {
+                    tree(palette: p)
+                        .frame(height: detail == nil ? geo.size.height : min(rowsHeight, max(80, geo.size.height * treeFraction)))
+                    if let detail {
+                        divider(totalHeight: geo.size.height, palette: p)
+                        detailView(detail, palette: p)
+                            .frame(maxHeight: .infinity)
+                            .transition(.opacity)
                     }
-                    .buttonStyle(GhostButtonStyle(palette: p))
-                    .help("Show in Finder")
-                    .accessibilityLabel("Show in Finder")
                 }
-                .padding(.horizontal, DS.Space.lg)
-                .frame(height: 32)
             }
+        }
+    }
+
+    // MARK: Header
+
+    private func header(_ root: URL, palette p: ThemeEngine.Palette) -> some View {
+        HStack(spacing: DS.Space.sm) {
+            if model.isAway {
+                Button {
+                    withAnimation(DS.ease) { model.backToProject() }
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 11, weight: .semibold))
+                        .frame(width: 22, height: 22)
+                }
+                .buttonStyle(GhostButtonStyle(palette: p))
+                .help("Back to \(model.projectRoot?.lastPathComponent ?? "the project")")
+                .accessibilityLabel("Back to project")
+            } else {
+                Image(systemName: "folder")
+                    .font(.system(size: 12))
+                    .foregroundColor(p.textMuted.swiftUIColor)
+            }
+            Text(root.lastPathComponent)
+                .font(DS.ui(DS.Text.body, .semibold))
+                .foregroundColor(p.textPrimary.swiftUIColor)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(root.path)
+            Spacer()
+            iconButton("arrow.up.forward.app", help: "Show in Finder", palette: p) {
+                NSWorkspace.shared.activateFileViewerSelecting([root])
+            }
+        }
+        .padding(.horizontal, DS.Space.lg)
+        .frame(height: 32)
+    }
+
+    // MARK: Tree
+
+    private func tree(palette p: ThemeEngine.Palette) -> some View {
+        ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(model.rows) { row in
-                        rowView(row, palette: p)
+                        rowView(row, palette: p).id(row.id)
                     }
                 }
                 .padding(.horizontal, DS.Space.xs)
                 .padding(.bottom, DS.Space.md)
             }
+            .onChange(of: model.selected) { _, url in
+                guard let url else { return }
+                withAnimation(DS.quickEase) { proxy.scrollTo(url.path) }
+            }
+        }
+        .focusable()
+        .focused($treeFocused)
+        .focusEffectDisabled()
+        .onKeyPress(.downArrow) { model.moveSelection(by: 1); return .handled }
+        .onKeyPress(.upArrow) { model.moveSelection(by: -1); return .handled }
+        .onKeyPress(.rightArrow) {
+            if let row = model.selectedRow { withAnimation(DS.quickEase) { model.setExpanded(row, true) } }
+            return .handled
+        }
+        .onKeyPress(.leftArrow) {
+            guard let row = model.selectedRow else { return .handled }
+            if row.isDirectory, model.expanded.contains(row.id) {
+                withAnimation(DS.quickEase) { model.setExpanded(row, false) }
+            } else {
+                model.selectParent()
+            }
+            return .handled
+        }
+        .onKeyPress(.space) { quickLookSelection(); return .handled }
+        .onKeyPress(.return) {
+            if let url = model.selected { NSWorkspace.shared.open(url) }
+            return .handled
         }
     }
 
     private func rowView(_ row: FileTreeModel.Row, palette p: ThemeEngine.Palette) -> some View {
         let name = row.url.lastPathComponent
         let status = status(of: row)
-        let isSelected = selected == row.id
+        let isSelected = model.selected?.path == row.url.path
         let dimmed = name.hasPrefix(".")
         return HStack(spacing: DS.Space.sm) {
             Image(systemName: "chevron.right")
@@ -180,7 +167,7 @@ struct FileTreeView: View {
             Spacer(minLength: DS.Space.xs)
             if let status {
                 if row.isDirectory {
-                    Circle().fill(Self.color(status, palette: p)).frame(width: 5, height: 5)
+                    Circle().fill(Self.color(status, palette: p)).frame(width: 6, height: 6)
                 } else {
                     Text(status == "??" ? "U" : String(status.prefix(1)))
                         .font(DS.ui(DS.Text.caption, .semibold).monospaced())
@@ -191,24 +178,20 @@ struct FileTreeView: View {
         // Each level indents by one chevron + gap, so a child's chevron sits under its parent's icon.
         .padding(.leading, CGFloat(row.depth) * DS.Space.xl + DS.Space.md)
         .padding(.trailing, DS.Space.md)
-        .frame(height: 28)
+        .frame(height: Self.rowHeight)
         .background(
             RoundedRectangle(cornerRadius: DS.radiusSmall, style: .continuous)
-                .fill(isSelected ? p.surfaceSelected.swiftUIColor : .clear)
+                .fill(isSelected ? (treeFocused ? p.surfaceSelected.swiftUIColor : p.surfaceHover.swiftUIColor) : .clear)
         )
         .contentShape(Rectangle())
-        .onTapGesture {
-            selected = row.id
-            if row.isDirectory {
-                withAnimation(DS.quickEase) { model.toggle(row) }
-            } else {
-                onOpen(row.url)
-            }
-        }
+        .onTapGesture { click(row) }
+        .simultaneousGesture(TapGesture(count: 2).onEnded {
+            if !row.isDirectory { NSWorkspace.shared.open(row.url) }
+        })
         .onDrag { NSItemProvider(object: row.url as NSURL) }
         .contextMenu {
             if !row.isDirectory {
-                Button("Preview") { onOpen(row.url) }
+                Button("Quick Look") { quickLook(row.url) }
             }
             Button("Send to Agent") { onSendToAgent(row.url) }
             Divider()
@@ -222,13 +205,116 @@ struct FileTreeView: View {
         .help(row.url.path)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([name, row.isDirectory ? "folder" : nil, status.map(Self.statusWord)].compactMap { $0 }.joined(separator: ", "))
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { onTap(row) }
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { click(row) }
     }
 
-    private func onTap(_ row: FileTreeModel.Row) {
-        if row.isDirectory { model.toggle(row) } else { onOpen(row.url) }
+    private func click(_ row: FileTreeModel.Row) {
+        treeFocused = true
+        model.selected = row.url
+        if row.isDirectory { withAnimation(DS.quickEase) { model.toggle(row) } }
     }
+
+    // MARK: Detail
+
+    private func divider(totalHeight: CGFloat, palette p: ThemeEngine.Palette) -> some View {
+        Rectangle()
+            .fill(p.hairlineBorder.swiftUIColor)
+            .frame(height: 1)
+            .padding(.vertical, DS.Space.xs)
+            .contentShape(Rectangle())
+            .onHover { inside in
+                if inside { NSCursor.resizeUpDown.push() } else { NSCursor.pop() }
+            }
+            .gesture(DragGesture(minimumDistance: 1)
+                .onChanged { value in
+                    let start = dragStartFraction ?? treeFraction
+                    dragStartFraction = start
+                    treeFraction = min(0.8, max(0.15, start + value.translation.height / max(1, totalHeight)))
+                }
+                .onEnded { _ in dragStartFraction = nil })
+            .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private func detailView(_ detail: Detail, palette p: ThemeEngine.Palette) -> some View {
+        switch detail {
+        case .file(let url):
+            VStack(spacing: 0) {
+                HStack(spacing: DS.Space.sm) {
+                    Text(url.lastPathComponent)
+                        .font(DS.ui(DS.Text.small, .semibold))
+                        .foregroundColor(p.textPrimary.swiftUIColor)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if let size = FilePreviewView.pixelSize(of: url) {
+                        Text(verbatim: size)
+                            .font(DS.ui(DS.Text.caption).monospacedDigit())
+                            .foregroundColor(p.textMuted.swiftUIColor)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: DS.Space.xs)
+                    iconButton("at", help: "Send to Agent", palette: p) { onSendToAgent(url) }
+                    iconButton("eye", help: "Quick Look (Space)", palette: p) { quickLook(url) }
+                    iconButton("arrow.up.forward.app", help: "Open with Default App", palette: p) { NSWorkspace.shared.open(url) }
+                }
+                .padding(.horizontal, DS.Space.lg)
+                .frame(height: 32)
+                FilePreviewView(url: url, palette: p) { quickLook(url) }
+            }
+        case .images(let folder, let images):
+            VStack(spacing: 0) {
+                HStack(spacing: DS.Space.sm) {
+                    Text(folder.lastPathComponent)
+                        .font(DS.ui(DS.Text.small, .semibold))
+                        .foregroundColor(p.textPrimary.swiftUIColor)
+                        .lineLimit(1)
+                    Text(verbatim: images.count == 1 ? "1 image" : "\(images.count) images")
+                        .font(DS.ui(DS.Text.caption))
+                        .foregroundColor(p.textMuted.swiftUIColor)
+                    Spacer(minLength: DS.Space.xs)
+                    iconButton("eye", help: "Quick Look All (Space)", palette: p) { QuickLook.shared.toggle(images, at: 0) }
+                }
+                .padding(.horizontal, DS.Space.lg)
+                .frame(height: 32)
+                ImageGridView(images: images, palette: p, onSelect: { url in
+                    treeFocused = true
+                    model.reveal(url)
+                }, onQuickLook: { url in
+                    QuickLook.shared.toggle(images, at: images.firstIndex(of: url) ?? 0)
+                })
+            }
+        }
+    }
+
+    private func iconButton(_ symbol: String, help: String, palette p: ThemeEngine.Palette, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .medium))
+                .frame(width: 22, height: 22)
+        }
+        .buttonStyle(GhostButtonStyle(palette: p))
+        .help(help)
+        .accessibilityLabel(help)
+    }
+
+    // MARK: Quick Look
+
+    private func quickLookSelection() {
+        switch detail {
+        case .file(let url): quickLook(url)
+        case .images(_, let images): QuickLook.shared.toggle(images, at: 0)
+        case nil: break
+        }
+    }
+
+    /// The file and its neighbours, so ← / → in Quick Look keeps going through the folder.
+    private func quickLook(_ url: URL) {
+        let files = model.siblingFiles(of: url)
+        QuickLook.shared.toggle(files, at: files.firstIndex { $0.path == url.path } ?? 0)
+    }
+
+    // MARK: Status
 
     /// A file's own status, or for a folder the status of anything changed inside it.
     private func status(of row: FileTreeModel.Row) -> String? {

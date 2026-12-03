@@ -342,8 +342,10 @@ public final class WorkspaceStore: ObservableObject {
     public static let shared = WorkspaceStore()
 
     @Published public var state: PersistedAppState
-    @Published public var activePreviewURL: URL?
-    @Published public var requestedInspectorTab: Int = 0 // 0 = diff, 1 = preview, 2 = files
+    /// A path to show in the Inspector's Files tab; a new value each time, so the same path
+    /// ⌘-clicked twice still reveals.
+    @Published public var fileReveal: FileReveal?
+    @Published public var requestedInspectorTab: Int = 0 // 0 = changes, 1 = files
     /// The tab being renamed in place in the sidebar (UI only, not saved).
     @Published public var renamingTabID: String?
 
@@ -755,8 +757,8 @@ public final class WorkspaceStore: ObservableObject {
         save()
     }
 
-    public func openFileInPreview(_ url: URL) {
-        activePreviewURL = url
+    public func revealInFiles(_ url: URL) {
+        fileReveal = FileReveal(url: url)
         requestedInspectorTab = 1
         if !state.inspectorVisible {
             state.inspectorVisible = true
@@ -1046,4 +1048,9 @@ public final class WorkspaceStore: ObservableObject {
         }
         save()
     }
+}
+
+public struct FileReveal: Equatable {
+    public let url: URL
+    public let id = UUID()
 }

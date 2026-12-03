@@ -3,14 +3,13 @@ import SwiftUI
 
 @MainActor
 public final class TopBarUIState: ObservableObject {
-    @Published public var isComposerVisible: Bool = false
     public init() {}
 }
 
 /// 38 px unified title bar. Transparent so the space tint shows through.
 /// - Left: traffic lights, sidebar toggle, search (⌘L)
 /// - Center: the focused pane's agent, folder, branch and dev-server ports
-/// - Right: agents that need you, split / composer / inspector toggles
+/// - Right: agents that need you, split / inspector toggles
 public struct TopBarView: View {
     @ObservedObject var store: WorkspaceStore
     @ObservedObject var theme: ThemeEngine
@@ -20,7 +19,6 @@ public struct TopBarView: View {
     public var onOpenOmnibar: () -> Void
     public var onSplitHorizontal: () -> Void
     public var onSplitVertical: () -> Void
-    public var onToggleComposer: () -> Void
     public var onToggleInspector: () -> Void
     public var onJumpToAttention: () -> Void = {}
 
@@ -55,7 +53,6 @@ public struct TopBarView: View {
         onOpenOmnibar: @escaping () -> Void,
         onSplitHorizontal: @escaping () -> Void,
         onSplitVertical: @escaping () -> Void,
-        onToggleComposer: @escaping () -> Void,
         onToggleInspector: @escaping () -> Void
     ) {
         self.store = store
@@ -65,7 +62,6 @@ public struct TopBarView: View {
         self.onOpenOmnibar = onOpenOmnibar
         self.onSplitHorizontal = onSplitHorizontal
         self.onSplitVertical = onSplitVertical
-        self.onToggleComposer = onToggleComposer
         self.onToggleInspector = onToggleInspector
     }
 
@@ -193,16 +189,6 @@ public struct TopBarView: View {
                     helpText: "Split Down (⇧⌘D)",
                     accessibilityName: "Split Down",
                     action: onSplitVertical
-                )
-                TopBarIconButton(
-                    systemName: "text.bubble",
-                    isActive: uiState.isComposerVisible,
-                    palette: p,
-                    helpText: "Prompt Composer (⌘E)",
-                    accessibilityName: "Prompt Composer",
-                    isToggle: true,
-                    isOn: uiState.isComposerVisible,
-                    action: onToggleComposer
                 )
                 TopBarIconButton(
                     systemName: "sidebar.right",

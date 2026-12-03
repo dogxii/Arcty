@@ -41,7 +41,7 @@ xattr -cr /Applications/Arcty.app
   - Know when they need you: each agent is *working*, *needs you* or *done*. Claude Code's title mark updates this instantly; other CLIs are read from their screen. Agents that finish or ask for approval out of sight get a sidebar mark, a Dock badge and a notification that jumps to the pane — `Cmd+J` cycles through them.
   - Native **Git Worktree** aggregation in the Sidebar & Omnibar — 1-click switch, split beside, create sibling worktree branches, and safely remove merged worktrees.
   - Topbar `[● :port]` pills (left-click open in browser, right-click kill port process).
-  - **`Cmd+E` Native Multi-line Prompt Composer** (AppKit `NSTextView`, clean CJK IME & `Cmd+Enter` bracketed paste) + clipboard screenshot auto-save paste.
+  - See what agents made: `Cmd`-click a path in the terminal and the Inspector's **Files** tab shows it — a file previewed under the tree, a folder of screenshots as a thumbnail grid. `↑` / `↓` flips through files, `Space` opens Quick Look.
 
 ## Keyboard Shortcuts
 
@@ -58,9 +58,8 @@ xattr -cr /Applications/Arcty.app
 | `Ctrl+Cmd+Up` / `Ctrl+Cmd+Down` | Previous / Next Space |
 | `Cmd+L` | Omnibar: tabs (also by agent topic), commands (`>`), paths, blueprints, worktrees |
 | `Cmd+B` / `Cmd+\` | Show or Hide Sidebar / Inspector |
-| `Cmd+E` | Toggle Native Multi-line Prompt Composer |
 | `Cmd+,` / `Cmd+Shift+,` | Settings / Reload Ghostty Config |
-| `Cmd+Click` | Open URL in browser, directory in Finder, or file in Right Preview |
+| `Cmd+Click` | Open a URL in the browser; show a file or folder in the Inspector's Files tab |
 
 ## Build & Package
 

@@ -5,7 +5,6 @@ import SwiftUI
 
 public enum InspectorTab: String, CaseIterable {
     case diff = "Changes"
-    case preview = "Preview"
     case files = "Files"
 }
 
@@ -28,7 +27,6 @@ public struct InspectorDrawerView: View {
     @State private var selectionEndLine: Int?
     @State private var filesListExpanded: Bool = true
     @State private var toastMessage: String?
-    @State private var previewURL: URL?
     @StateObject private var fileTree = FileTreeModel()
     @Namespace private var tabNamespace
 
@@ -108,26 +106,19 @@ public struct InspectorDrawerView: View {
             switch activeTab {
             case .diff:
                 diffContent(palette: p)
-            case .preview:
-                previewContent(palette: p)
             case .files:
                 filesContent(palette: p)
             }
         }
         .onAppear {
-            if store.requestedInspectorTab == 2 { activeTab = .files }
-            if let pending = store.activePreviewURL {
-                previewURL = pending
-                if store.requestedInspectorTab == 1 {
-                    activeTab = .preview
-                }
-            }
+            if store.requestedInspectorTab == 1 { activeTab = .files }
+            if let pending = store.fileReveal { reveal(pending.url) }
             refreshCurrentTab()
         }
         .onChange(of: activeCwd) { _, _ in refreshCurrentTab() }
         // Agents edit files behind our back: keep the review list live while the app is in front.
         .onReceive(Timer.publish(every: 3, on: .main, in: .common).autoconnect()) { _ in
-            guard NSApp.isActive, activeTab != .preview else { return }
+            guard NSApp.isActive else { return }
             // Back off in big repos: never overlap, and wait at least 4× the last run's cost
             // so a 2 s `git status` in a monorepo doesn't run back-to-back.
             guard !refreshInFlight,
@@ -138,11 +129,8 @@ public struct InspectorDrawerView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refreshCurrentTab()
         }
-        .onChange(of: store.activePreviewURL) { _, newURL in
-            if let newURL {
-                previewURL = newURL
-                activeTab = .preview
-            }
+        .onChange(of: store.fileReveal) { _, request in
+            if let request { reveal(request.url) }
         }
     }
 
@@ -252,9 +240,8 @@ public struct InspectorDrawerView: View {
                                     .help(file.path)
                                     .contextMenu {
                                         Button("Send @\(file.path)") { injectWithToast("@\(file.path) ") }
-                                        Button("Open Preview") {
-                                            previewURL = URL(fileURLWithPath: snap.repoRoot).appendingPathComponent(file.path)
-                                            activeTab = .preview
+                                        Button("Show in Files") {
+                                            reveal(URL(fileURLWithPath: snap.repoRoot).appendingPathComponent(file.path))
                                         }
                                         Button("Reveal in Finder") {
                                             NSWorkspace.shared.activateFileViewerSelecting(
@@ -446,38 +433,11 @@ public struct InspectorDrawerView: View {
         .help("Click to send @file#L\(lineNum ?? 1) · Shift+Click to send @file#L<start>-<end>")
     }
 
-    @ViewBuilder
-    private func previewContent(palette p: ThemeEngine.Palette) -> some View {
-        if let url = previewURL {
-            VStack(spacing: 0) {
-                HStack(spacing: DS.Space.sm) {
-                    Image(systemName: iconForFile(url))
-                        .font(.system(size: 12))
-                        .foregroundColor(p.textMuted.swiftUIColor)
-                    Text(url.lastPathComponent)
-                        .font(DS.ui(DS.Text.small, .semibold))
-                        .foregroundColor(p.textPrimary.swiftUIColor)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Spacer()
-                    Button {
-                        onInjectReference("@\(url.path) ")
-                    } label: {
-                        Label("Send to agent", systemImage: "arrow.up.forward")
-                            .font(DS.ui(DS.Text.small, .medium))
-                            .padding(.horizontal, DS.Space.md)
-                            .frame(height: 22)
-                    }
-                    .buttonStyle(GhostButtonStyle(palette: p))
-                }
-                .padding(.horizontal, DS.Space.lg)
-                .frame(height: 32)
-
-                NativeFilePreviewHost(url: url, palette: p)
-            }
-        } else {
-            emptyState("Nothing to preview", detail: "Pick a file in Files, or ⌘-click a path in the terminal.", icon: "doc.richtext", palette: p)
-        }
+    /// ⌘-clicked path (or another reveal request): the Files tab, showing it.
+    private func reveal(_ url: URL) {
+        withAnimation(DS.spring) { activeTab = .files }
+        fileTree.setProjectRoot(repoSnapshot?.repoRoot ?? activeCwd)
+        fileTree.reveal(url)
     }
 
     private func filesContent(palette p: ThemeEngine.Palette) -> some View {
@@ -485,20 +445,18 @@ public struct InspectorDrawerView: View {
             model: fileTree,
             palette: p,
             changes: Dictionary((repoSnapshot?.files ?? []).map { ($0.path, $0.status) }, uniquingKeysWith: { a, _ in a }),
-            repoRoot: repoSnapshot?.repoRoot,
-            onOpen: { url in
-                previewURL = url
-                withAnimation(DS.spring) { activeTab = .preview }
-            },
+            repoRoot: repoSnapshot.map { FileTreeModel.canonical(URL(fileURLWithPath: $0.repoRoot)).path },
             onSendToAgent: { url in injectWithToast("@\(relativePath(url)) ") }
         )
     }
 
     /// Repo-relative when inside the repo (what agents expect after "@"), else absolute.
     private func relativePath(_ url: URL) -> String {
-        guard let root = repoSnapshot?.repoRoot else { return url.path }
+        guard let repoRoot = repoSnapshot?.repoRoot else { return url.path }
+        let root = FileTreeModel.canonical(URL(fileURLWithPath: repoRoot)).path
+        let path = FileTreeModel.canonical(url).path
         let prefix = root.hasSuffix("/") ? root : root + "/"
-        return url.path.hasPrefix(prefix) ? String(url.path.dropFirst(prefix.count)) : url.path
+        return path.hasPrefix(prefix) ? String(path.dropFirst(prefix.count)) : path
     }
 
     private func emptyState(_ text: String, detail: String? = nil, icon: String, palette p: ThemeEngine.Palette) -> some View {
@@ -539,7 +497,7 @@ public struct InspectorDrawerView: View {
                 guard cwd == self.activeCwd else { return }
                 if self.repoSnapshot != snap { self.repoSnapshot = snap }
                 if self.activeTab == .files {
-                    self.fileTree.setRoot(snap?.repoRoot ?? cwd)
+                    self.fileTree.setProjectRoot(snap?.repoRoot ?? cwd)
                     self.fileTree.refresh()
                 }
                 if let snap, let first = snap.files.first {
@@ -567,114 +525,5 @@ public struct InspectorDrawerView: View {
                 self.diffLoaded = true
             }
         }
-    }
-
-    private func iconForFile(_ url: URL) -> String {
-        switch url.pathExtension.lowercased() {
-        case "md": return "doc.text"
-        case "pdf": return "doc.richtext"
-        case "png", "jpg", "jpeg", "webp", "svg": return "photo"
-        default: return "doc"
-        }
-    }
-}
-
-/// Native zero-bloat file viewer using Swift Markdown/NSImageView/PDFView/QLPreviewView
-/// with zero-CPU kqueue hot-reload as claude / agy / opencode edit documents or images.
-private struct NativeFilePreviewHost: View {
-    let url: URL
-    let palette: ThemeEngine.Palette
-
-    @State private var reloadToken = UUID()
-    @State private var watcher = FileChangeWatcher()
-    @State private var imageZoom: CGFloat = 1.0
-
-    var body: some View {
-        let ext = url.pathExtension.lowercased()
-        Group {
-            if ["png", "jpg", "jpeg", "webp", "gif"].contains(ext), let nsImg = NSImage(contentsOf: url) {
-                VStack(spacing: 0) {
-                    GeometryReader { geo in
-                        let availW = max(80, geo.size.width - DS.Space.lg * 2)
-                        let availH = max(80, geo.size.height - DS.Space.lg * 2)
-                        if imageZoom <= 1.01 {
-                            VStack {
-                                Spacer(minLength: 0)
-                                Image(nsImage: nsImg)
-                                    .resizable()
-                                    .aspectRatio(contentMode: .fit)
-                                    .frame(maxWidth: availW, maxHeight: availH)
-                                Spacer(minLength: 0)
-                            }
-                            .frame(width: geo.size.width, height: geo.size.height)
-                        } else {
-                            ScrollView([.horizontal, .vertical]) {
-                                Image(nsImage: nsImg)
-                                    .resizable()
-                                    .aspectRatio(contentMode: .fit)
-                                    .frame(width: availW * imageZoom)
-                                    .padding(DS.Space.lg)
-                            }
-                        }
-                    }
-
-                    Rectangle().fill(palette.hairlineBorder.swiftUIColor).frame(height: 1)
-                    HStack(spacing: DS.Space.md) {
-                        Text(verbatim: "\(Int(nsImg.size.width)) × \(Int(nsImg.size.height))")
-                            .font(DS.ui(DS.Text.caption).monospacedDigit())
-                            .foregroundColor(palette.textMuted.swiftUIColor)
-                        Spacer()
-                        Button("−") { imageZoom = max(1.0, imageZoom - 0.5) }
-                            .buttonStyle(.borderless)
-                        Button(imageZoom <= 1.01 ? "Fit" : "\(Int(imageZoom * 100))%") {
-                            imageZoom = 1.0
-                        }
-                        .buttonStyle(.borderless)
-                        Button("+") { imageZoom = min(4.0, imageZoom + 0.5) }
-                            .buttonStyle(.borderless)
-                    }
-                    .font(DS.ui(DS.Text.small, .medium).monospacedDigit())
-                    .foregroundColor(palette.textSecondary.swiftUIColor)
-                    .padding(.horizontal, DS.Space.lg)
-                    .padding(.vertical, DS.Space.sm)
-                }
-            } else if ext == "md", let rawText = try? String(contentsOf: url, encoding: .utf8) {
-                MarkdownBlockView(markdown: rawText, palette: palette)
-            } else {
-                QuickLookRepresentable(url: url)
-            }
-        }
-        .id(reloadToken)
-        .onAppear {
-            imageZoom = 1.0
-            startWatching()
-        }
-        .onChange(of: url) { _, _ in
-            imageZoom = 1.0
-            startWatching()
-        }
-        .onDisappear { watcher.stop() }
-    }
-
-    private func startWatching() {
-        watcher.watch(url: url) {
-            DispatchQueue.main.async {
-                reloadToken = UUID()
-            }
-        }
-    }
-}
-
-private struct QuickLookRepresentable: NSViewRepresentable {
-    let url: URL
-
-    func makeNSView(context: Context) -> QLPreviewView {
-        let view = QLPreviewView(frame: .zero, style: .normal) ?? QLPreviewView()
-        view.previewItem = url as NSURL
-        return view
-    }
-
-    func updateNSView(_ nsView: QLPreviewView, context: Context) {
-        nsView.previewItem = url as NSURL
     }
 }
