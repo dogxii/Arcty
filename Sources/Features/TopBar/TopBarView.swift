@@ -92,17 +92,17 @@ public struct TopBarView: View {
         let attention = attentionPanes
         ZStack {
             // Where you are, centered like a window title: agent · folder · branch · ports.
-            HStack(spacing: 8) {
+            HStack(spacing: DS.Space.md) {
                 Text(activeFolderLabel)
-                    .font(DS.ui(13, .semibold))
+                    .font(DS.ui(DS.Text.body, .semibold))
                     .foregroundColor(p.textPrimary.swiftUIColor)
                     .lineLimit(1)
                 if let branch = activePane?.gitBranch, !branch.isEmpty {
-                    HStack(spacing: 3) {
+                    HStack(spacing: DS.Space.xs) {
                         Image(systemName: "arrow.triangle.branch")
                             .font(.system(size: 10, weight: .medium))
                         Text(branch)
-                            .font(DS.ui(12))
+                            .font(DS.ui(DS.Text.small))
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
@@ -116,9 +116,9 @@ public struct TopBarView: View {
             }
             .frame(maxWidth: 520)
 
-            HStack(spacing: 2) {
+            HStack(spacing: DS.Space.xs) {
                 // Room for the traffic lights (centered at y=19 in the 38 px unified titlebar).
-                Spacer().frame(width: isFullScreen ? 8 : 76)
+                Spacer().frame(width: isFullScreen ? DS.Space.md : 76)
 
                 TopBarIconButton(
                     systemName: "sidebar.left",
@@ -139,32 +139,32 @@ public struct TopBarView: View {
                     action: onOpenOmnibar
                 )
 
-                Spacer(minLength: 12)
+                Spacer(minLength: DS.Space.lg)
 
                 // Agents elsewhere that wait for you or finished unseen; click cycles to them (⌘J).
                 if !attention.isEmpty {
                     let waiting = attention.contains { $0.activity == .waiting }
                     let tint = waiting ? p.amberWaiting : p.accent
                     Button(action: onJumpToAttention) {
-                        HStack(spacing: 7) {
+                        HStack(spacing: DS.Space.md) {
                             HStack(spacing: -5) {
                                 ForEach(Array(attention.prefix(3).enumerated()), id: \.element.id) { idx, pane in
                                     AgentGlyph(agent: pane.agentCLI, size: 16)
-                                        .padding(1.5)
+                                        .padding(DS.Space.xxs)
                                         .background(
-                                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            RoundedRectangle(cornerRadius: DS.radiusSmall, style: .continuous)
                                                 .fill(p.surfaceBase.swiftUIColor)
                                         )
                                         .zIndex(Double(10 - idx))
                                 }
                             }
                             Text(verbatim: Self.attentionLabel(attention))
-                                .font(DS.ui(12, .medium))
+                                .font(DS.ui(DS.Text.small, .medium))
                                 .foregroundColor(tint.swiftUIColor)
                         }
-                        .padding(.leading, 4)
-                        .padding(.trailing, 10)
-                        .frame(height: 26)
+                        .padding(.leading, DS.Space.xs)
+                        .padding(.trailing, DS.Space.lg)
+                        .frame(height: 28)
                         .background(
                             Capsule(style: .continuous)
                                 .fill(tint.withAlphaComponent(p.isDark ? 0.14 : 0.12).swiftUIColor)
@@ -175,7 +175,7 @@ public struct TopBarView: View {
                     .accessibilityLabel(Self.attentionLabel(attention))
                     .accessibilityHint("Goes to the agent")
                     .transition(.scale(scale: 0.85).combined(with: .opacity))
-                    .padding(.trailing, 6)
+                    .padding(.trailing, DS.Space.sm)
                 }
 
                 TopBarIconButton(
@@ -214,7 +214,7 @@ public struct TopBarView: View {
                     isOn: store.state.inspectorVisible,
                     action: onToggleInspector
                 )
-                Spacer().frame(width: 8)
+                Spacer().frame(width: DS.Space.md)
             }
             .animation(DS.spring, value: attention.map(\.id))
         }
@@ -245,7 +245,7 @@ private struct TopBarIconButton: View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: 12.5, weight: .regular))
-                .frame(width: 28, height: 26)
+                .frame(width: 28, height: 28)
         }
         .buttonStyle(GhostButtonStyle(palette: palette, isActive: isActive))
         .help(helpText)
@@ -283,14 +283,14 @@ private struct PortPill: View {
         Button {
             if let url { NSWorkspace.shared.open(url) }
         } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: DS.Space.xs) {
                 Circle()
                     .fill(palette.greenRunning.swiftUIColor)
                     .frame(width: 5, height: 5)
                 Text(verbatim: ":\(port)")
-                    .font(DS.ui(12, .medium).monospacedDigit())
+                    .font(DS.ui(DS.Text.small, .medium).monospacedDigit())
             }
-            .padding(.horizontal, 6)
+            .padding(.horizontal, DS.Space.sm)
             .frame(height: 24)
         }
         .buttonStyle(GhostButtonStyle(palette: palette))

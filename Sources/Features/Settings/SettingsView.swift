@@ -146,7 +146,7 @@ private struct SectionTile: View {
     let section: SettingsSection
 
     var body: some View {
-        RoundedRectangle(cornerRadius: 5, style: .continuous)
+        RoundedRectangle(cornerRadius: DS.radiusSmall, style: .continuous)
             .fill(section.tile.gradient)
             .frame(width: 20, height: 20)
             .overlay(
@@ -228,7 +228,7 @@ private struct AgentsPane: View {
                     } else {
                         Button("Rescan") { launcher.refresh() }
                             .buttonStyle(.link)
-                            .font(.system(size: 11))
+                            .font(DS.ui(DS.Text.caption))
                     }
                 }
             } footer: {
@@ -268,14 +268,14 @@ private struct AgentRow: View {
     @Binding var shown: Bool
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: DS.Space.md) {
             AgentGlyph(agent: agent, size: 26)
                 .saturation(installed ? 1 : 0)
                 .opacity(installed ? 1 : 0.55)
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: DS.Space.xxs) {
                 Text(agent.displayName)
                 Text(installed ? (agent.executable ?? "") : "Not installed")
-                    .font(.system(size: 11, design: installed ? .monospaced : .default))
+                    .font(.system(size: DS.Text.caption, design: installed ? .monospaced : .default))
                     .foregroundStyle(.secondary)
             }
             Spacer()
@@ -286,7 +286,7 @@ private struct AgentRow: View {
                     .controlSize(.small)
             }
         }
-        .padding(.vertical, 1)
+        .padding(.vertical, DS.Space.xxs)
     }
 }
 
@@ -299,7 +299,7 @@ private struct NotificationsPane: View {
                 Toggle("When an agent needs you", isOn: $settings.notifyWhenWaiting)
                 Toggle("When an agent is done", isOn: $settings.notifyWhenFinished)
                 LabeledContent("Only after turns longer than") {
-                    HStack(spacing: 6) {
+                    HStack(spacing: DS.Space.sm) {
                         Text("\(settings.finishedMinimumSeconds) s").monospacedDigit()
                         Stepper("", value: $settings.finishedMinimumSeconds, in: 1...120).labelsHidden()
                     }
@@ -341,7 +341,7 @@ private struct TerminalPane: View {
             }
             Section {
                 LabeledContent {
-                    HStack(spacing: 8) {
+                    HStack(spacing: DS.Space.md) {
                         Button("Reload") { GhosttyRuntime.shared.reloadConfig() }
                         Button("Open Config…") { GhosttyRuntime.shared.openConfigFile() }
                     }
@@ -407,35 +407,36 @@ private struct AboutPane: View {
     }
 
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: DS.Space.lg) {
             Spacer()
             Image(nsImage: NSApp.applicationIconImage)
                 .resizable()
                 .frame(width: 96, height: 96)
                 .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
-            VStack(spacing: 4) {
+            VStack(spacing: DS.Space.xs) {
+                // App name under the icon: a one-off display size, deliberately off the UI ramp.
                 Text("Arcty").font(.system(size: 22, weight: .semibold))
-                Text(version).font(.system(size: 12)).foregroundStyle(.secondary).textSelection(.enabled)
+                Text(version).font(DS.ui(DS.Text.small)).foregroundStyle(.secondary).textSelection(.enabled)
             }
             Text("A terminal for living with coding agents.")
-                .font(.system(size: 13))
+                .font(DS.ui(DS.Text.body))
                 .foregroundStyle(.secondary)
-            HStack(spacing: 6) {
+            HStack(spacing: DS.Space.sm) {
                 ForEach([AgentCLI.claude, .codex, .gemini, .opencode, .agy], id: \.self) { AgentGlyph(agent: $0, size: 22) }
             }
-            .padding(.top, 2)
-            HStack(spacing: 16) {
+            .padding(.top, DS.Space.xxs)
+            HStack(spacing: DS.Space.xl) {
                 Link("GitHub", destination: URL(string: "https://github.com/dogxii/Arcty")!)
                 Link("Report an Issue", destination: URL(string: "https://github.com/dogxii/Arcty/issues")!)
             }
-            .font(.system(size: 12))
+            .font(DS.ui(DS.Text.small))
             Spacer()
             Text("Built on libghostty and zmx. Agent logos from lobe-icons (MIT); trademarks belong to their owners.")
-                .font(.system(size: 10.5))
+                .font(DS.ui(DS.Text.caption))
                 .foregroundStyle(.tertiary)
                 .multilineTextAlignment(.center)
-                .padding(.horizontal, 40)
-                .padding(.bottom, 18)
+                .padding(.horizontal, DS.Space.xxl)
+                .padding(.bottom, DS.Space.xl)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -447,7 +448,7 @@ struct Footnote: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 11))
+            .font(DS.ui(DS.Text.caption))
             .foregroundStyle(.secondary)
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)

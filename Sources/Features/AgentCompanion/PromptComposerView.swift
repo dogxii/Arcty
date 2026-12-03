@@ -35,15 +35,15 @@ public struct PromptComposerView: View {
     public var body: some View {
         let p = theme.palette
         VStack(spacing: 0) {
-            HStack(spacing: 6) {
+            HStack(spacing: DS.Space.sm) {
                 Text("Prompt Composer")
-                    .font(DS.ui(12.5, .semibold))
+                    .font(DS.ui(DS.Text.small, .semibold))
                     .foregroundColor(p.textPrimary.swiftUIColor)
                 Image(systemName: "arrow.right")
                     .font(.system(size: 9.5, weight: .semibold))
                     .foregroundColor(p.textMuted.swiftUIColor)
                 Text(verbatim: targetLabel)
-                    .font(DS.ui(12.5))
+                    .font(DS.ui(DS.Text.small))
                     .foregroundColor(p.textSecondary.swiftUIColor)
                     .lineLimit(1)
                 Spacer()
@@ -56,9 +56,9 @@ public struct PromptComposerView: View {
                 .help("Close (Esc) — the draft is kept")
                 .accessibilityLabel("Close Prompt Composer")
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 8)
-            .padding(.bottom, 6)
+            .padding(.horizontal, DS.Space.lg)
+            .padding(.top, DS.Space.md)
+            .padding(.bottom, DS.Space.sm)
 
             ZStack(alignment: .topLeading) {
                 NativeComposerTextView(
@@ -76,26 +76,27 @@ public struct PromptComposerView: View {
 
                 if draft.isEmpty {
                     Text("Type a multi-line prompt or paste code blocks…")
-                        .font(DS.code(12.5))
+                        .font(DS.code(DS.Text.small))
                         .foregroundColor(p.textMuted.swiftUIColor)
-                        .padding(.horizontal, 10)
-                        .padding(.top, 8)
+                        // Same origin as the text view's first glyph (see textContainerInset below).
+                        .padding(.horizontal, DS.Space.lg)
+                        .padding(.top, DS.Space.md)
                         .allowsHitTesting(false)
                 }
             }
-            .padding(4)
+            .padding(DS.Space.xs)
             .background(
                 RoundedRectangle(cornerRadius: DS.radiusMedium, style: .continuous)
                     .fill(p.field.swiftUIColor)
             )
-            .padding(.horizontal, 12)
+            .padding(.horizontal, DS.Space.lg)
 
-            HStack(spacing: 8) {
-                HStack(spacing: 4) {
+            HStack(spacing: DS.Space.md) {
+                HStack(spacing: DS.Space.xs) {
                     KeyCap(text: "↩", palette: p)
-                    Text("newline").font(DS.ui(11.5)).foregroundColor(p.textMuted.swiftUIColor)
-                    KeyCap(text: "⌘↩", palette: p).padding(.leading, 6)
-                    Text("send").font(DS.ui(11.5)).foregroundColor(p.textMuted.swiftUIColor)
+                    Text("newline").font(DS.ui(DS.Text.caption)).foregroundColor(p.textMuted.swiftUIColor)
+                    KeyCap(text: "⌘↩", palette: p).padding(.leading, DS.Space.sm)
+                    Text("send").font(DS.ui(DS.Text.caption)).foregroundColor(p.textMuted.swiftUIColor)
                 }
                 Spacer()
                 Button {
@@ -105,11 +106,11 @@ public struct PromptComposerView: View {
                     draft = ""
                 } label: {
                     Text("Paste only")
-                        .font(DS.ui(12, .medium))
-                        .padding(.horizontal, 10)
+                        .font(DS.ui(DS.Text.small, .medium))
+                        .padding(.horizontal, DS.Space.lg)
                         .frame(height: 26)
                 }
-                .buttonStyle(GhostButtonStyle(palette: p, cornerRadius: 8))
+                .buttonStyle(GhostButtonStyle(palette: p, cornerRadius: DS.radiusSmall))
                 .help("Insert into the terminal without pressing Return")
 
                 Button {
@@ -119,20 +120,20 @@ public struct PromptComposerView: View {
                     draft = ""
                 } label: {
                     Text("Send")
-                        .font(DS.ui(12, .semibold))
+                        .font(DS.ui(DS.Text.small, .semibold))
                         .foregroundColor(p.onAccent.swiftUIColor)
-                        .padding(.horizontal, 14)
+                        .padding(.horizontal, DS.Space.xl)
                         .frame(height: 26)
                         .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            RoundedRectangle(cornerRadius: DS.radiusSmall, style: .continuous)
                                 .fill(p.accent.swiftUIColor)
                         )
                         .opacity(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.45 : 1)
                 }
                 .buttonStyle(PressableStyle())
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
+            .padding(.horizontal, DS.Space.lg)
+            .padding(.vertical, DS.Space.md)
         }
         .background(p.surfaceBase.swiftUIColor)
         .onChange(of: draft) { _, newValue in onDraftChange(newValue) }
@@ -186,10 +187,11 @@ private struct NativeComposerTextView: NSViewRepresentable {
         tv.isAutomaticQuoteSubstitutionEnabled = false
         tv.isAutomaticDashSubstitutionEnabled = false
         tv.isAutomaticTextReplacementEnabled = false
-        tv.font = NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular)
+        tv.font = NSFont.monospacedSystemFont(ofSize: DS.Text.small, weight: .regular)
         tv.textColor = palette.textPrimary
         tv.insertionPointColor = palette.accent
-        tv.textContainerInset = NSSize(width: 6, height: 8)
+        tv.textContainerInset = NSSize(width: DS.Space.lg, height: DS.Space.md)
+        tv.textContainer?.lineFragmentPadding = 0
         tv.isVerticallyResizable = true
         tv.isHorizontallyResizable = false
         tv.autoresizingMask = [.width]

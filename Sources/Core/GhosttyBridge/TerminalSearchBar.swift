@@ -17,6 +17,9 @@ extension Notification.Name {
 /// Typing searches live, Enter / Shift+Enter jump between matches, Esc closes.
 @MainActor
 final class TerminalSearchBar: NSView, NSSearchFieldDelegate {
+    /// Floating bar height (UI-SPEC row height).
+    static let height: CGFloat = 32
+
     private weak var surfaceView: TerminalSurfaceView?
     private let field = NSSearchField()
     private let countLabel = NSTextField(labelWithString: "")
@@ -27,9 +30,9 @@ final class TerminalSearchBar: NSView, NSSearchFieldDelegate {
 
     init(surfaceView: TerminalSurfaceView) {
         self.surfaceView = surfaceView
-        super.init(frame: NSRect(x: 0, y: 0, width: 300, height: 34))
+        super.init(frame: NSRect(x: 0, y: 0, width: 300, height: Self.height))
         wantsLayer = true
-        layer?.cornerRadius = 8
+        layer?.cornerRadius = DS.radiusMedium
         layer?.borderWidth = 1
         shadow = {
             let s = NSShadow()
@@ -40,13 +43,13 @@ final class TerminalSearchBar: NSView, NSSearchFieldDelegate {
         }()
 
         field.placeholderString = "Find"
-        field.font = .systemFont(ofSize: 12)
+        field.font = .systemFont(ofSize: DS.Text.small)
         field.focusRingType = .none
         field.delegate = self
         field.sendsSearchStringImmediately = true
         field.translatesAutoresizingMaskIntoConstraints = false
 
-        countLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        countLabel.font = .monospacedDigitSystemFont(ofSize: DS.Text.caption, weight: .regular)
         countLabel.alignment = .right
         countLabel.translatesAutoresizingMaskIntoConstraints = false
 
@@ -56,8 +59,8 @@ final class TerminalSearchBar: NSView, NSSearchFieldDelegate {
 
         let stack = NSStackView(views: [field, countLabel, prevButton, nextButton, closeButton])
         stack.orientation = .horizontal
-        stack.spacing = 4
-        stack.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 6)
+        stack.spacing = DS.Space.xs
+        stack.edgeInsets = NSEdgeInsets(top: 0, left: DS.Space.md, bottom: 0, right: DS.Space.sm)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([

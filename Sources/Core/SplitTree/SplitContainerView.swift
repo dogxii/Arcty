@@ -336,8 +336,11 @@ final class PaneChromeView: NSView {
         hostedView.frame = content.integral
         dimView.frame = bounds
         if let searchBar {
-            let width = min(340, max(220, bounds.width - 24))
-            searchBar.frame = NSRect(x: bounds.maxX - width - 12, y: content.maxY - 34 - 10, width: width, height: 34)
+            // Floats DS.Space.lg in from the pane's top-right corner.
+            let inset = DS.Space.lg
+            let width = min(340, max(220, bounds.width - inset * 2))
+            let height = TerminalSearchBar.height
+            searchBar.frame = NSRect(x: bounds.maxX - width - inset, y: content.maxY - height - inset, width: width, height: height)
         }
     }
 
@@ -393,9 +396,9 @@ final class PaneHeaderView: NSView {
         dot.cornerRadius = 3.5
         addSubview(avatar)
 
-        nameLabel.font = .systemFont(ofSize: 12, weight: .semibold)
-        detailLabel.font = .systemFont(ofSize: 12)
-        locationLabel.font = .systemFont(ofSize: 11)
+        nameLabel.font = .systemFont(ofSize: DS.Text.small, weight: .semibold)
+        detailLabel.font = .systemFont(ofSize: DS.Text.small)
+        locationLabel.font = .systemFont(ofSize: DS.Text.caption)
         locationLabel.alignment = .right
         for label in [nameLabel, detailLabel, locationLabel] {
             label.lineBreakMode = .byTruncatingTail
@@ -487,17 +490,23 @@ final class PaneHeaderView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let midY = bounds.midY
-        dot.frame = CGRect(x: 10, y: midY - 3.5, width: 7, height: 7)
+        // UI-SPEC: 8 from the edge to the status dot / avatar tile, close button 18 at the right.
+        let edge = DS.Space.md
+        let dotSize: CGFloat = 7
+        dot.frame = CGRect(x: edge, y: midY - dotSize / 2, width: dotSize, height: dotSize)
         bottomLine.frame = CGRect(x: 0, y: 0, width: bounds.width, height: 1)
         CATransaction.commit()
 
         let avatarSize = avatar.intrinsicContentSize
-        avatar.frame = NSRect(x: 5, y: floor(midY - avatarSize.height / 2), width: avatarSize.width, height: avatarSize.height)
-        let x0: CGFloat = (info?.agent ?? .none) != .none ? 29 : 24
+        // The avatar's frame includes room for its ring; its tile starts `ringInset` further in.
+        avatar.frame = NSRect(x: edge - AgentAvatarView.ringInset, y: floor(midY - avatarSize.height / 2), width: avatarSize.width, height: avatarSize.height)
+        let hasAgent = (info?.agent ?? .none) != .none
+        let x0 = edge + (hasAgent ? avatar.tileSize : dotSize) + DS.Space.md
         // The close button sits at the far right; it appears on hover, its slot is always kept
         // so nothing shifts when it does.
-        closeButton.frame = NSRect(x: bounds.width - 24, y: floor(midY - 9), width: 18, height: 18)
-        let right: CGFloat = bounds.width - 30
+        let closeSize: CGFloat = 18
+        closeButton.frame = NSRect(x: bounds.width - edge - closeSize, y: floor(midY - closeSize / 2), width: closeSize, height: closeSize)
+        let right: CGFloat = closeButton.frame.minX - DS.Space.sm
         // cellSize is the exact width the text needs; intrinsicContentSize runs a few points short
         // and truncates short names ("Claud…").
         let nameW = min(ceil(nameLabel.cell?.cellSize.width ?? 0) + 2, max(40, bounds.width * 0.4))
@@ -506,8 +515,8 @@ final class PaneHeaderView: NSView {
         let y = floor(midY - labelH / 2)
         nameLabel.frame = NSRect(x: x0, y: y, width: nameW, height: labelH)
         locationLabel.frame = NSRect(x: right - locW, y: y, width: locW, height: labelH)
-        let detailX = x0 + nameW + 8
-        detailLabel.frame = NSRect(x: detailX, y: y, width: max(0, right - locW - 10 - detailX), height: labelH)
+        let detailX = x0 + nameW + DS.Space.md
+        detailLabel.frame = NSRect(x: detailX, y: y, width: max(0, right - locW - DS.Space.md - detailX), height: labelH)
     }
 
     override func updateTrackingAreas() {
@@ -692,7 +701,7 @@ final class HeaderCloseButton: NSView {
     init() {
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerRadius = 4
+        layer?.cornerRadius = DS.radiusSmall
         let config = NSImage.SymbolConfiguration(pointSize: 9, weight: .semibold)
         icon.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close Pane")?.withSymbolConfiguration(config)
         addSubview(icon)

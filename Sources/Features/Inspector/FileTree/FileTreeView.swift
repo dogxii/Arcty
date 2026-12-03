@@ -121,12 +121,12 @@ struct FileTreeView: View {
         let p = palette
         VStack(spacing: 0) {
             if let root = model.root {
-                HStack(spacing: 6) {
+                HStack(spacing: DS.Space.sm) {
                     Image(systemName: "folder")
-                        .font(.system(size: 11.5))
+                        .font(.system(size: 12))
                         .foregroundColor(p.textMuted.swiftUIColor)
                     Text(root.lastPathComponent)
-                        .font(DS.ui(12.5, .semibold))
+                        .font(DS.ui(DS.Text.small, .semibold))
                         .foregroundColor(p.textPrimary.swiftUIColor)
                         .lineLimit(1)
                     Spacer()
@@ -141,7 +141,7 @@ struct FileTreeView: View {
                     .help("Show in Finder")
                     .accessibilityLabel("Show in Finder")
                 }
-                .padding(.horizontal, 12)
+                .padding(.horizontal, DS.Space.lg)
                 .frame(height: 32)
             }
             ScrollView {
@@ -150,8 +150,8 @@ struct FileTreeView: View {
                         rowView(row, palette: p)
                     }
                 }
-                .padding(.horizontal, 6)
-                .padding(.bottom, 8)
+                .padding(.horizontal, DS.Space.xs)
+                .padding(.bottom, DS.Space.md)
             }
         }
     }
@@ -161,7 +161,7 @@ struct FileTreeView: View {
         let status = status(of: row)
         let isSelected = selected == row.id
         let dimmed = name.hasPrefix(".")
-        return HStack(spacing: 5) {
+        return HStack(spacing: DS.Space.sm) {
             Image(systemName: "chevron.right")
                 .font(.system(size: 8.5, weight: .bold))
                 .foregroundColor(p.textMuted.swiftUIColor)
@@ -169,28 +169,29 @@ struct FileTreeView: View {
                 .opacity(row.isDirectory ? 1 : 0)
                 .frame(width: 10)
             Image(systemName: row.isDirectory ? "folder.fill" : Self.icon(for: row.url))
-                .font(.system(size: 11.5))
+                .font(.system(size: 12))
                 .foregroundColor(row.isDirectory ? p.textSecondary.swiftUIColor.opacity(0.8) : p.textMuted.swiftUIColor)
                 .frame(width: 16)
             Text(name)
-                .font(DS.ui(12.5))
+                .font(DS.ui(DS.Text.small))
                 .foregroundColor(status.map { Self.color($0, palette: p) } ?? (dimmed ? p.textMuted.swiftUIColor : p.textPrimary.swiftUIColor))
                 .lineLimit(1)
                 .truncationMode(.middle)
-            Spacer(minLength: 4)
+            Spacer(minLength: DS.Space.xs)
             if let status {
                 if row.isDirectory {
                     Circle().fill(Self.color(status, palette: p)).frame(width: 5, height: 5)
                 } else {
                     Text(status == "??" ? "U" : String(status.prefix(1)))
-                        .font(DS.ui(10.5, .semibold).monospaced())
+                        .font(DS.ui(DS.Text.caption, .semibold).monospaced())
                         .foregroundColor(Self.color(status, palette: p))
                 }
             }
         }
-        .padding(.leading, CGFloat(row.depth) * 14 + 4)
-        .padding(.trailing, 8)
-        .frame(height: 24)
+        // Each level indents by one chevron + gap, so a child's chevron sits under its parent's icon.
+        .padding(.leading, CGFloat(row.depth) * DS.Space.xl + DS.Space.md)
+        .padding(.trailing, DS.Space.md)
+        .frame(height: 28)
         .background(
             RoundedRectangle(cornerRadius: DS.radiusSmall, style: .continuous)
                 .fill(isSelected ? p.surfaceSelected.swiftUIColor : .clear)

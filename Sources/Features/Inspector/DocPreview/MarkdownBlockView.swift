@@ -40,12 +40,12 @@ public struct MarkdownBlockView: View {
     public var body: some View {
         let blocks = parseBlocks(markdown)
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 8) {
+            LazyVStack(alignment: .leading, spacing: DS.Space.md) {
                 ForEach(blocks) { block in
                     renderBlock(block)
                 }
             }
-            .padding(14)
+            .padding(DS.Space.lg)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
@@ -57,7 +57,7 @@ public struct MarkdownBlockView: View {
             inlineText(text)
                 .font(.system(size: level == 1 ? 17 : (level == 2 ? 14.5 : 13), weight: .semibold))
                 .foregroundColor(palette.textPrimary.swiftUIColor)
-                .padding(.top, level == 1 ? 6 : 4)
+                .padding(.top, level == 1 ? DS.Space.sm : DS.Space.xs)
                 .textSelection(.enabled)
 
         case .mermaid(_, let content):
@@ -70,10 +70,10 @@ public struct MarkdownBlockView: View {
                     HStack(spacing: 0) {
                         ForEach(Array(headers.enumerated()), id: \.offset) { idx, cell in
                             inlineText(cell)
-                                .font(.system(size: 11, weight: .semibold))
+                                .font(DS.ui(DS.Text.caption, .semibold))
                                 .foregroundColor(palette.textPrimary.swiftUIColor)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
+                                .padding(.horizontal, DS.Space.md)
+                                .padding(.vertical, DS.Space.sm)
                                 .frame(minWidth: 96, alignment: .leading)
                             if idx < headers.count - 1 {
                                 Rectangle().fill(palette.hairlineBorder.swiftUIColor).frame(width: 1)
@@ -88,10 +88,10 @@ public struct MarkdownBlockView: View {
                             ForEach(0..<headers.count, id: \.self) { cIdx in
                                 let val = cIdx < row.count ? row[cIdx] : ""
                                 inlineText(val)
-                                    .font(.system(size: 11))
+                                    .font(DS.ui(DS.Text.caption))
                                     .foregroundColor(palette.textSecondary.swiftUIColor)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
+                                    .padding(.horizontal, DS.Space.md)
+                                    .padding(.vertical, DS.Space.sm)
                                     .frame(minWidth: 96, alignment: .leading)
                                     .textSelection(.enabled)
                                 if cIdx < headers.count - 1 {
@@ -103,72 +103,72 @@ public struct MarkdownBlockView: View {
                     }
                 }
                 .overlay(
-                    RoundedRectangle(cornerRadius: 6)
+                    RoundedRectangle(cornerRadius: DS.radiusSmall)
                         .stroke(palette.hairlineBorder.swiftUIColor, lineWidth: 1)
                 )
-                .cornerRadius(6)
+                .cornerRadius(DS.radiusSmall)
             }
 
         case .code(_, let lang, let content):
             VStack(alignment: .leading, spacing: 0) {
                 if !lang.isEmpty {
                     Text(lang)
-                        .font(DS.ui(11, .medium))
+                        .font(DS.ui(DS.Text.caption, .medium))
                         .foregroundColor(palette.textMuted.swiftUIColor)
-                        .padding(.horizontal, 10)
-                        .padding(.top, 6)
-                        .padding(.bottom, 2)
+                        .padding(.horizontal, DS.Space.md)
+                        .padding(.top, DS.Space.sm)
+                        .padding(.bottom, DS.Space.xxs)
                 }
                 ScrollView(.horizontal, showsIndicators: false) {
                     Text(content)
-                        .font(.system(size: 11, design: .monospaced))
+                        .font(DS.code(DS.Text.caption))
                         .foregroundColor(palette.textPrimary.swiftUIColor)
                         .textSelection(.enabled)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
+                        .padding(.horizontal, DS.Space.md)
+                        .padding(.vertical, DS.Space.md)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(palette.surfaceElevated.swiftUIColor)
             .overlay(
-                RoundedRectangle(cornerRadius: 6)
+                RoundedRectangle(cornerRadius: DS.radiusSmall)
                     .stroke(palette.hairlineBorder.swiftUIColor, lineWidth: 1)
             )
-            .cornerRadius(6)
+            .cornerRadius(DS.radiusSmall)
 
         case .quote(_, let text):
-            HStack(alignment: .top, spacing: 8) {
+            HStack(alignment: .top, spacing: DS.Space.md) {
                 Rectangle()
                     .fill(palette.accent.swiftUIColor.opacity(0.6))
                     .frame(width: 2.5)
                 inlineText(text)
-                    .font(.system(size: 12))
+                    .font(DS.ui(DS.Text.small))
                     .foregroundColor(palette.textSecondary.swiftUIColor)
                     .textSelection(.enabled)
             }
-            .padding(.vertical, 2)
+            .padding(.vertical, DS.Space.xxs)
 
         case .bullet(_, let indent, let text):
-            HStack(alignment: .top, spacing: 6) {
+            HStack(alignment: .top, spacing: DS.Space.sm) {
                 Text("•")
-                    .font(.system(size: 12, weight: .bold))
+                    .font(DS.ui(DS.Text.small, .bold))
                     .foregroundColor(palette.accent.swiftUIColor)
                 inlineText(text)
-                    .font(.system(size: 12))
+                    .font(DS.ui(DS.Text.small))
                     .foregroundColor(palette.textPrimary.swiftUIColor)
                     .textSelection(.enabled)
             }
-            .padding(.leading, CGFloat(indent) * 12)
+            .padding(.leading, CGFloat(indent) * DS.Space.lg)
 
         case .divider:
             Rectangle()
                 .fill(palette.hairlineBorder.swiftUIColor)
                 .frame(height: 1)
-                .padding(.vertical, 4)
+                .padding(.vertical, DS.Space.xs)
 
         case .paragraph(_, let text):
             inlineText(text)
-                .font(.system(size: 12))
+                .font(DS.ui(DS.Text.small))
                 .foregroundColor(palette.textPrimary.swiftUIColor)
                 .lineSpacing(3)
                 .textSelection(.enabled)
@@ -386,12 +386,12 @@ private struct NativeMermaidDiagramView: View {
         let graph = parsed
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                HStack(spacing: 5) {
+                HStack(spacing: DS.Space.xs) {
                     Image(systemName: "point.3.connected.trianglepath.dotted")
                         .font(.system(size: 10))
                         .foregroundColor(palette.accent.swiftUIColor)
                     Text("mermaid")
-                        .font(DS.ui(11, .semibold))
+                        .font(DS.ui(DS.Text.caption, .semibold))
                         .foregroundColor(palette.textMuted.swiftUIColor)
                 }
                 Spacer()
@@ -400,33 +400,33 @@ private struct NativeMermaidDiagramView: View {
                         showSource.toggle()
                     }
                     .buttonStyle(.borderless)
-                    .font(DS.ui(11, .medium))
+                    .font(DS.ui(DS.Text.caption, .medium))
                     .foregroundColor(palette.accent.swiftUIColor)
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .padding(.horizontal, DS.Space.md)
+            .padding(.vertical, DS.Space.sm)
 
             Rectangle().fill(palette.hairlineBorder.swiftUIColor).frame(height: 1)
 
             if showSource || graph.edges.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     Text(source)
-                        .font(.system(size: 11, design: .monospaced))
+                        .font(DS.code(DS.Text.caption))
                         .foregroundColor(palette.textPrimary.swiftUIColor)
                         .textSelection(.enabled)
-                        .padding(10)
+                        .padding(DS.Space.md)
                 }
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: DS.Space.md) {
                         ForEach(graph.edges) { edge in
-                            HStack(spacing: 8) {
+                            HStack(spacing: DS.Space.md) {
                                 nodePill(graph.nodes[edge.from] ?? edge.from)
-                                VStack(spacing: 2) {
+                                VStack(spacing: DS.Space.xxs) {
                                     if let label = edge.label {
                                         Text(label)
-                                            .font(DS.ui(10.5))
+                                            .font(DS.ui(DS.Text.caption))
                                             .foregroundColor(palette.textMuted.swiftUIColor)
                                     }
                                     Image(systemName: "arrow.right")
@@ -437,28 +437,28 @@ private struct NativeMermaidDiagramView: View {
                             }
                         }
                     }
-                    .padding(12)
+                    .padding(DS.Space.lg)
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(palette.surfaceElevated.swiftUIColor)
         .overlay(
-            RoundedRectangle(cornerRadius: 6)
+            RoundedRectangle(cornerRadius: DS.radiusSmall)
                 .stroke(palette.hairlineBorder.swiftUIColor, lineWidth: 1)
         )
-        .cornerRadius(6)
+        .cornerRadius(DS.radiusSmall)
     }
 
     private func nodePill(_ text: String) -> some View {
         Text(text)
-            .font(DS.ui(12, .medium))
+            .font(DS.ui(DS.Text.small, .medium))
             .foregroundColor(palette.textPrimary.swiftUIColor)
             .multilineTextAlignment(.center)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .padding(.horizontal, DS.Space.md)
+            .padding(.vertical, DS.Space.sm)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: DS.radiusSmall, style: .continuous)
                     .fill(palette.surfaceRaised.swiftUIColor)
                     .shadow(color: .black.opacity(palette.isDark ? 0.3 : 0.08), radius: 2, y: 1)
             )

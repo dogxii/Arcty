@@ -334,14 +334,15 @@ public struct OmnibarView: View {
         let clampedSelection = min(selectedIndex, max(0, currentEntries.count - 1))
 
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
+            HStack(spacing: DS.Space.md) {
                 Image(systemName: query.hasPrefix(">") ? "command" : "magnifyingglass")
                     .font(.system(size: 14, weight: .medium))
                     .foregroundColor(p.textMuted.swiftUIColor)
-                    .frame(width: 18)
+                    // Same column as the row icons below.
+                    .frame(width: 20)
                 TextField("Search tabs, agents, folders — or > for commands", text: $query)
                     .textFieldStyle(.plain)
-                    .font(DS.ui(15))
+                    .font(DS.ui(DS.Text.title))
                     .foregroundColor(p.textPrimary.swiftUIColor)
                     .focused($isFocused)
                     .onSubmit {
@@ -364,13 +365,12 @@ public struct OmnibarView: View {
                 .buttonStyle(.plain)
                 .keyboardShortcut(.cancelAction)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 14)
-            .padding(.bottom, 10)
+            .padding(.horizontal, DS.Space.lg)
+            .frame(height: 44)
 
             // Empty palette: start an agent in one click.
             if query.isEmpty, !launcher.offered.isEmpty {
-                HStack(spacing: 6) {
+                HStack(spacing: DS.Space.sm) {
                     ForEach(launcher.offered.prefix(6), id: \.self) { agent in
                         AgentChip(agent: agent, palette: p) {
                             onDismiss()
@@ -379,13 +379,13 @@ public struct OmnibarView: View {
                     }
                     Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 14)
-                .padding(.bottom, 8)
+                .padding(.horizontal, DS.Space.lg)
+                .padding(.bottom, DS.Space.md)
             }
 
             ScrollViewReader { proxy in
                 ScrollView(showsIndicators: false) {
-                    LazyVStack(alignment: .leading, spacing: 1) {
+                    LazyVStack(alignment: .leading, spacing: DS.Space.xxs) {
                         ForEach(Array(currentEntries.enumerated()), id: \.element.id) { idx, entry in
                             Button {
                                 execute(entry)
@@ -402,13 +402,13 @@ public struct OmnibarView: View {
 
                         if currentEntries.isEmpty {
                             Text(query.isEmpty ? "No open tabs" : "No matches for “\(query)”. Type > to search commands.")
-                                .font(DS.ui(13))
+                                .font(DS.ui(DS.Text.body))
                                 .foregroundColor(p.textMuted.swiftUIColor)
-                                .padding(14)
+                                .padding(DS.Space.md)
                         }
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.bottom, 4)
+                    .padding(.horizontal, DS.Space.xs)
+                    .padding(.bottom, DS.Space.xs)
                 }
                 .frame(maxHeight: 340)
                 .onChange(of: clampedSelection) { _, newValue in
@@ -420,23 +420,23 @@ public struct OmnibarView: View {
                 if case .active = phase { hoverEnabled = true }
             }
 
-            HStack(spacing: 14) {
+            HStack(spacing: DS.Space.lg) {
                 hint("↑↓", "navigate", p)
                 hint("↵", "open", p)
                 if Self.looksLikePath(query) { hint("⇥", "complete", p) }
                 hint(">", "commands", p)
                 Spacer()
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 9)
+            .padding(.horizontal, DS.Space.lg)
+            .padding(.vertical, DS.Space.md)
             .background(p.surfaceBase.swiftUIColor.opacity(p.isDark ? 0.35 : 0.5))
         }
         .frame(width: 620)
         .background(p.surfaceRaised.swiftUIColor)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
         .overlay(
             // 0.5 px contact ring instead of a border (PawKit shadow-float).
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: DS.radius, style: .continuous)
                 .stroke(Color.white.opacity(p.isDark ? 0.08 : 0), lineWidth: 0.5)
         )
         .shadow(color: .black.opacity(p.isDark ? 0.6 : 0.14), radius: 20, y: 14)
@@ -488,10 +488,10 @@ public struct OmnibarView: View {
     }
 
     private func hint(_ key: String, _ label: String, _ p: ThemeEngine.Palette) -> some View {
-        HStack(spacing: 5) {
+        HStack(spacing: DS.Space.sm) {
             KeyCap(text: key, palette: p)
             Text(label)
-                .font(DS.ui(11.5))
+                .font(DS.ui(DS.Text.caption))
                 .foregroundColor(p.textMuted.swiftUIColor)
         }
     }
@@ -513,15 +513,15 @@ public struct OmnibarView: View {
 
     @ViewBuilder
     private func entryRow(_ entry: Entry, isSelected: Bool, palette p: ThemeEngine.Palette) -> some View {
-        HStack(spacing: 9) {
+        HStack(spacing: DS.Space.md) {
             switch entry {
             case .openDirectory(let dir):
                 icon("folder", p.textSecondary, p)
                 Text((dir as NSString).lastPathComponent)
-                    .font(DS.ui(13.5, .medium))
+                    .font(DS.ui(DS.Text.body, .medium))
                     .foregroundColor(p.textPrimary.swiftUIColor)
                 detailText(Self.tildify(dir), p)
-                Spacer(minLength: 8)
+                Spacer(minLength: DS.Space.md)
                 trailing("New tab here", p, show: isSelected)
 
             case .tab(let tab, let title, let detail, let spaceName, let isActive):
@@ -544,13 +544,13 @@ public struct OmnibarView: View {
                 }
                 .frame(width: 20)
                 Text(title)
-                    .font(DS.ui(13.5, .medium))
+                    .font(DS.ui(DS.Text.body, .medium))
                     .foregroundColor(p.textPrimary.swiftUIColor)
                     .lineLimit(1)
                 if detail != title {
                     detailText(detail, p)
                 }
-                Spacer(minLength: 8)
+                Spacer(minLength: DS.Space.md)
                 if let spaceName {
                     trailing(spaceName, p, show: true)
                 }
@@ -561,9 +561,9 @@ public struct OmnibarView: View {
             case .command(let cmd):
                 icon(cmd.symbol, p.textSecondary, p)
                 Text(cmd.label(sidebarVisible: store.state.sidebarVisible, inspectorVisible: store.state.inspectorVisible))
-                    .font(DS.ui(13.5, .medium))
+                    .font(DS.ui(DS.Text.body, .medium))
                     .foregroundColor(p.textPrimary.swiftUIColor)
-                Spacer(minLength: 8)
+                Spacer(minLength: DS.Space.md)
                 if let shortcut = cmd.shortcut {
                     KeyCap(text: shortcut, palette: p)
                 }
@@ -571,19 +571,19 @@ public struct OmnibarView: View {
             case .blueprint(let bp):
                 icon("square.split.2x2", p.textSecondary, p)
                 Text(bp.name)
-                    .font(DS.ui(13.5, .medium))
+                    .font(DS.ui(DS.Text.body, .medium))
                     .foregroundColor(p.textPrimary.swiftUIColor)
                     .lineLimit(1)
                 detailText("Blueprint · \(bp.root.paneCount == 1 ? "1 pane" : "\(bp.root.paneCount) panes")", p)
-                Spacer(minLength: 8)
+                Spacer(minLength: DS.Space.md)
 
             case .launchAgent(let agent):
                 AgentGlyph(agent: agent, size: 18).frame(width: 20)
                 Text("New \(agent.displayName) Tab")
-                    .font(DS.ui(13.5, .medium))
+                    .font(DS.ui(DS.Text.body, .medium))
                     .foregroundColor(p.textPrimary.swiftUIColor)
                 detailText("Starts \(agent.executable ?? agent.rawValue) in \(WorkspaceStore.folderLabel(for: store.focusedTerminalPane()?.cwd ?? NSHomeDirectory()))", p)
-                Spacer(minLength: 8)
+                Spacer(minLength: DS.Space.md)
 
             case .space(let space):
                 Circle()
@@ -591,25 +591,25 @@ public struct OmnibarView: View {
                     .frame(width: 8, height: 8)
                     .frame(width: 20)
                 Text(space.name)
-                    .font(DS.ui(13.5, .medium))
+                    .font(DS.ui(DS.Text.body, .medium))
                     .foregroundColor(p.textPrimary.swiftUIColor)
                     .lineLimit(1)
                 detailText("Space", p)
-                Spacer(minLength: 8)
+                Spacer(minLength: DS.Space.md)
                 trailing("Switch to space", p, show: isSelected)
 
             case .worktree(let wt):
                 icon("arrow.triangle.branch", p.textSecondary, p)
                 Text(wt.branch)
-                    .font(DS.ui(13.5, .medium))
+                    .font(DS.ui(DS.Text.body, .medium))
                     .foregroundColor(p.textPrimary.swiftUIColor)
                     .lineLimit(1)
                 detailText("Worktree · \((wt.path as NSString).lastPathComponent)", p)
-                Spacer(minLength: 8)
+                Spacer(minLength: DS.Space.md)
             }
         }
-        .padding(.horizontal, 10)
-        .frame(height: 36)
+        .padding(.horizontal, DS.Space.md)
+        .frame(height: 32)
         .background(
             RoundedRectangle(cornerRadius: DS.radiusMedium, style: .continuous)
                 .fill(isSelected ? p.accentSoft.swiftUIColor : Color.clear)
@@ -621,7 +621,7 @@ public struct OmnibarView: View {
     private func trailing(_ text: String, _ p: ThemeEngine.Palette, show: Bool) -> some View {
         if show {
             Text(text)
-                .font(DS.ui(12))
+                .font(DS.ui(DS.Text.small))
                 .foregroundColor(p.textMuted.swiftUIColor)
                 .lineLimit(1)
         }
@@ -636,7 +636,7 @@ public struct OmnibarView: View {
 
     private func detailText(_ text: String, _ p: ThemeEngine.Palette) -> some View {
         Text(text)
-            .font(DS.ui(12))
+            .font(DS.ui(DS.Text.small))
             .foregroundColor(p.textMuted.swiftUIColor)
             .lineLimit(1)
             // Paths keep their tail (the interesting part); prose keeps its head.
@@ -680,14 +680,14 @@ private struct AgentChip: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 6) {
+            HStack(spacing: DS.Space.sm) {
                 AgentGlyph(agent: agent, size: 16)
                 Text(agent.displayName)
-                    .font(DS.ui(12.5, .medium))
+                    .font(DS.ui(DS.Text.small, .medium))
                     .foregroundColor(palette.textPrimary.swiftUIColor)
             }
-            .padding(.leading, 5)
-            .padding(.trailing, 10)
+            .padding(.leading, DS.Space.sm)
+            .padding(.trailing, DS.Space.lg)
             .frame(height: 28)
             .background(
                 Capsule(style: .continuous)

@@ -22,6 +22,48 @@ enum DS {
     /// Small group label ("Pinned", "Worktrees"): sentence case, no tracking.
     static let groupLabel = Font.system(size: 11, weight: .semibold)
 
+    /// Type ramp (docs/design/UI-SPEC.md): four sizes, nothing in between.
+    enum Text {
+        static let caption: CGFloat = 11
+        static let small: CGFloat = 12
+        static let body: CGFloat = 13
+        static let title: CGFloat = 15
+    }
+
+    // MARK: Spacing
+
+    /// Even steps on a 4-pt rhythm. Odd or one-off values in views are bugs.
+    enum Space {
+        static let xxs: CGFloat = 2
+        static let xs: CGFloat = 4
+        static let sm: CGFloat = 6
+        static let md: CGFloat = 8
+        static let lg: CGFloat = 12
+        static let xl: CGFloat = 16
+        static let xxl: CGFloat = 24
+    }
+
+    /// Shared columns for every sidebar list: icon centered at x = 28, text at x = 48, trailing
+    /// buttons centered 28 from the right edge (the icon column, mirrored).
+    enum Sidebar {
+        /// Sidebar edge → row background.
+        static let inset: CGFloat = 8
+        /// Row background → icon column / trailing column.
+        static let rowPadding: CGFloat = 8
+        static let iconColumn: CGFloat = 24
+        /// Icon column → text.
+        static let iconGap: CGFloat = 8
+        static let rowHeight: CGFloat = 32
+        static let nestedRowHeight: CGFloat = 26
+        static let sectionHeaderHeight: CGFloat = 28
+        static let rowSpacing: CGFloat = 2
+        static let sectionSpacing: CGFloat = 12
+        /// Close / add buttons: `trailingButton` square, centered in a `iconColumn`-wide column.
+        static let trailingButton: CGFloat = 20
+        /// Nested pane rows: their icon starts where the parent's text does.
+        static let nestedIconColumn: CGFloat = 16
+    }
+
     // MARK: Radius
 
     static let radiusSmall: CGFloat = 6
@@ -137,12 +179,12 @@ struct KeyCap: View {
 
     var body: some View {
         Text(verbatim: text)
-            .font(.system(size: 10.5, weight: .medium))
+            .font(.system(size: DS.Text.caption, weight: .medium))
             .foregroundColor(palette.textMuted.swiftUIColor)
-            .padding(.horizontal, 5)
+            .padding(.horizontal, DS.Space.xs)
             .frame(minWidth: 18, minHeight: 18)
             .background(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                RoundedRectangle(cornerRadius: DS.radiusSmall, style: .continuous)
                     .fill(palette.surfaceHover.swiftUIColor)
             )
     }
