@@ -1,12 +1,93 @@
 import AppKit
 import SwiftUI
 
-/// Agent avatars: a small colored tile per agent CLI, so "which one is Claude, which one is Codex"
-/// reads at a glance in the sidebar, pane headers, palette, top bar and notifications.
+/// Agent avatars: a small tile per agent CLI, so "which one is Claude, which one is Codex" reads at
+/// a glance in the sidebar, pane headers, palette, top bar and notifications.
 ///
-/// The glyphs are simple geometric marks drawn in code in each tool's brand colors (not the
-/// vendors' logo artwork), so they stay crisp at every size and need no bundled assets.
+/// Sources, first match wins:
+/// 1. the user's own icon in `customIconsDirectory`,
+/// 2. the official logo bundled in `Resources/AgentIcons` (lobe-icons, see NOTICE.md) on a tile,
+/// 3. a geometric mark drawn in code (e.g. `swift run` without the app bundle).
 enum AgentMark {
+    /// How a bundled logo sits on its tile.
+    enum LogoStyle {
+        /// The logo is an app-icon-style square already: fill the tile.
+        case full
+        /// Colored logo at `scale` of the tile.
+        case color(CGFloat)
+        /// Single-color logo painted in `tint` at `scale` of the tile.
+        case mono(CGFloat, NSColor)
+    }
+
+    struct LogoSpec {
+        let top: NSColor
+        let bottom: NSColor
+        let style: LogoStyle
+        /// The brand's signature color (hover glows, chips).
+        let accent: NSColor
+        var isLightTile: Bool { (top.usingColorSpace(.sRGB)?.brightnessComponent ?? 0) > 0.8 }
+    }
+
+    static func logoSpec(_ agent: AgentCLI) -> LogoSpec {
+        func c(_ hex: String) -> NSColor { NSColor(hex: hex) ?? .gray }
+        switch agent {
+        case .claude: return LogoSpec(top: c("#34322E"), bottom: c("#1F1E1C"), style: .color(0.80), accent: c("#D97757"))
+        case .codex: return LogoSpec(top: c("#FFFFFF"), bottom: c("#F1F1F6"), style: .full, accent: c("#7A6BFF"))
+        case .gemini: return LogoSpec(top: c("#1E1F24"), bottom: c("#131418"), style: .full, accent: c("#4E8CF7"))
+        case .opencode: return LogoSpec(top: c("#2A2A2E"), bottom: c("#111113"), style: .mono(0.60, .white), accent: c("#A1A1AA"))
+        case .agy: return LogoSpec(top: c("#FFFFFF"), bottom: c("#EDF1F7"), style: .color(0.72), accent: c("#3B82F6"))
+        case .copilot: return LogoSpec(top: c("#2A303A"), bottom: c("#0D1117"), style: .mono(0.70, .white), accent: c("#8957E5"))
+        case .cursor: return LogoSpec(top: c("#2A2A30"), bottom: c("#0B0B0D"), style: .mono(0.62, .white), accent: c("#A1A1AA"))
+        case .amp: return LogoSpec(top: c("#FFFFFF"), bottom: c("#F4EFED"), style: .color(0.66), accent: c("#F34E3F"))
+        case .none: return LogoSpec(top: c("#4A4A52"), bottom: c("#2C2C33"), style: .full, accent: c("#8E8E93"))
+        }
+    }
+
+    /// Bump when the artwork changes so cached notification PNGs are redrawn.
+    private static let markVersion = 2
+
+    /// Dev aid: every avatar at real sizes on dark and light chrome, written as a PNG.
+    @MainActor
+    static func writeContactSheet(to url: URL) {
+        let agents = AgentCLI.launchable
+        let sizes: [CGFloat] = [14, 18, 24, 40, 64]
+        let cellW: CGFloat = 96, rowH: CGFloat = 84, scale: CGFloat = 2
+        let w = cellW * CGFloat(agents.count), h = rowH * 2
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: Int(w * scale), pixelsHigh: Int(h * scale), bitsPerSample: 8,
+            samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ) else { return }
+        rep.size = NSSize(width: w, height: h)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        (NSColor(hex: "#16161A") ?? .black).setFill(); NSRect(x: 0, y: rowH, width: w, height: rowH).fill()
+        (NSColor(hex: "#F4F4F7") ?? .white).setFill(); NSRect(x: 0, y: 0, width: w, height: rowH).fill()
+        for (i, agent) in agents.enumerated() {
+            for row in 0..<2 {
+                var x = CGFloat(i) * cellW + 6
+                let y0 = CGFloat(row) * rowH + 10
+                for size in sizes.prefix(3) {
+                    image(agent, size: size).draw(in: NSRect(x: x, y: y0, width: size, height: size))
+                    x += size + 4
+                }
+                image(agent, size: 40).draw(in: NSRect(x: CGFloat(i) * cellW + 28, y: y0 + 30, width: 40, height: 40))
+            }
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        try? rep.representation(using: .png, properties: [:])?.write(to: url)
+    }
+
+    @MainActor private static var bundledCache: [AgentCLI: NSImage?] = [:]
+
+    @MainActor
+    static func bundledLogo(_ agent: AgentCLI) -> NSImage? {
+        if let hit = bundledCache[agent] { return hit }
+        let image = Bundle.main.url(forResource: agent.rawValue, withExtension: "svg", subdirectory: "AgentIcons")
+            .flatMap { NSImage(contentsOf: $0) }
+        bundledCache[agent] = image
+        return image
+    }
+
     struct Brand {
         let top: NSColor
         let bottom: NSColor
@@ -30,14 +111,13 @@ enum AgentMark {
 
     /// Brand color for accents next to the avatar (e.g. tints).
     static func tint(_ agent: AgentCLI) -> NSColor {
-        brand(agent).bottom.blended(withFraction: 0.35, of: brand(agent).top) ?? brand(agent).bottom
+        logoSpec(agent).accent
     }
 
     @MainActor private static var cache: [String: NSImage] = [:]
 
-    /// Your own icons win over the drawn marks: put `claude.png` (or .svg / .pdf; named after the
-    /// agent: claude, codex, gemini, opencode, agy, copilot, cursor, amp) in this folder and
-    /// restart Arcty. Arcty doesn't ship vendor logo artwork itself.
+    /// Your own icons win: put `claude.png` (or .svg / .pdf; named after the agent: claude, codex,
+    /// gemini, opencode, agy, copilot, cursor, amp) in this folder and restart Arcty.
     static var customIconsDirectory: URL {
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/Arcty/AgentIcons", isDirectory: true)
@@ -66,8 +146,9 @@ enum AgentMark {
         let key = "\(agent.rawValue)-\(size)"
         if let hit = cache[key] { return hit }
         let custom = customImage(agent)
+        let logo = bundledLogo(agent)
         let img = NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
-            AgentMark.draw(agent, in: rect, custom: custom)
+            AgentMark.draw(agent, in: rect, custom: custom, logo: logo)
             return true
         }
         cache[key] = img
@@ -79,7 +160,7 @@ enum AgentMark {
     static func pngURL(_ agent: AgentCLI) -> URL? {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("arcty-agent-marks", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let url = dir.appendingPathComponent("\(agent.rawValue).png")
+        let url = dir.appendingPathComponent("\(agent.rawValue)-\(markVersion).png")
         if FileManager.default.fileExists(atPath: url.path) { return url }  // callers copy it before attaching
         let px = 128
         guard let rep = NSBitmapImageRep(
@@ -88,7 +169,7 @@ enum AgentMark {
         ) else { return nil }
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-        draw(agent, in: CGRect(x: 0, y: 0, width: px, height: px), custom: customImage(agent))
+        draw(agent, in: CGRect(x: 0, y: 0, width: px, height: px), custom: customImage(agent), logo: bundledLogo(agent))
         NSGraphicsContext.restoreGraphicsState()
         guard let data = rep.representation(using: .png, properties: [:]) else { return nil }
         try? data.write(to: url)
@@ -97,7 +178,7 @@ enum AgentMark {
 
     // MARK: Drawing
 
-    static func draw(_ agent: AgentCLI, in rect: CGRect, custom: NSImage? = nil) {
+    static func draw(_ agent: AgentCLI, in rect: CGRect, custom: NSImage? = nil, logo: NSImage? = nil) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let s = min(rect.width, rect.height)
         let tile = CGRect(x: rect.midX - s / 2, y: rect.midY - s / 2, width: s, height: s)
@@ -108,6 +189,10 @@ enum AgentMark {
             ctx.clip()
             custom.draw(in: tile, from: .zero, operation: .sourceOver, fraction: 1)
             ctx.restoreGState()
+            return
+        }
+        if let logo {
+            drawLogoTile(agent, logo: logo, tile: tile, ctx: ctx)
             return
         }
         let b = brand(agent)
@@ -142,6 +227,49 @@ enum AgentMark {
         ctx.setLineJoin(.round)
         drawGlyph(agent, ctx: ctx, s: s)
         ctx.restoreGState()
+    }
+
+    private static func drawLogoTile(_ agent: AgentCLI, logo: NSImage, tile: CGRect, ctx: CGContext) {
+        let spec = logoSpec(agent)
+        let s = tile.width
+        let radius = s * 0.27
+        let path = CGPath(roundedRect: tile, cornerWidth: radius, cornerHeight: radius, transform: nil)
+
+        ctx.saveGState()
+        ctx.addPath(path)
+        ctx.clip()
+        let space = CGColorSpaceCreateDeviceRGB()
+        if let grad = CGGradient(colorsSpace: space, colors: [spec.top.cgColor, spec.bottom.cgColor] as CFArray, locations: [0, 1]) {
+            ctx.drawLinearGradient(grad, start: CGPoint(x: tile.midX, y: tile.maxY), end: CGPoint(x: tile.midX, y: tile.minY), options: [])
+        }
+        switch spec.style {
+        case .full:
+            logo.draw(in: tile, from: .zero, operation: .sourceOver, fraction: 1)
+        case .color(let scale):
+            logo.draw(in: centered(tile, scale), from: .zero, operation: .sourceOver, fraction: 1)
+        case .mono(let scale, let tint):
+            let r = centered(tile, scale)
+            ctx.beginTransparencyLayer(in: r, auxiliaryInfo: nil)
+            logo.draw(in: r, from: .zero, operation: .sourceOver, fraction: 1)
+            ctx.setBlendMode(.sourceIn)
+            ctx.setFillColor(tint.cgColor)
+            ctx.fill(r)
+            ctx.endTransparencyLayer()
+        }
+        ctx.restoreGState()
+
+        // Contact ring: keeps dark tiles visible on dark chrome and white tiles on light chrome.
+        ctx.saveGState()
+        ctx.addPath(CGPath(roundedRect: tile.insetBy(dx: 0.25, dy: 0.25), cornerWidth: radius, cornerHeight: radius, transform: nil))
+        ctx.setStrokeColor((spec.isLightTile ? NSColor.black.withAlphaComponent(0.10) : NSColor.white.withAlphaComponent(0.14)).cgColor)
+        ctx.setLineWidth(0.5)
+        ctx.strokePath()
+        ctx.restoreGState()
+    }
+
+    private static func centered(_ tile: CGRect, _ scale: CGFloat) -> CGRect {
+        let side = tile.width * scale
+        return CGRect(x: tile.midX - side / 2, y: tile.midY - side / 2, width: side, height: side)
     }
 
     private static func drawGlyph(_ agent: AgentCLI, ctx: CGContext, s: CGFloat) {

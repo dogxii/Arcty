@@ -54,6 +54,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if panels.contains("inspector"), !WorkspaceStore.shared.state.inspectorVisible { controller.toggleInspector() }
         if panels.contains("composer") { controller.toggleComposer() }
         if panels.contains("omnibar") { controller.toggleOmnibar(initialQuery: env["ARCTY_DEBUG_QUERY"] ?? "") }
+        if let path = env["ARCTY_DEBUG_MARKS"], !path.isEmpty {
+            AgentMark.writeContactSheet(to: URL(fileURLWithPath: path))
+        }
         // `ARCTY_DEBUG_LAUNCH="<command>"` opens a Claude tab running <command> (e.g. the fake agent).
         if let cmd = env["ARCTY_DEBUG_LAUNCH"], !cmd.isEmpty {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { controller.newAgentTab(.claude, command: cmd) }

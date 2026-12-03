@@ -26,6 +26,7 @@ mkdir -p "$APP_BUNDLE/Contents/Resources"
 cp "$BIN_PATH" "$APP_BUNDLE/Contents/MacOS/${APP_NAME}"
 
 cp "$ROOT_DIR/Resources/AppIcon.icns" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
+cp -R "$ROOT_DIR/Resources/AgentIcons" "$APP_BUNDLE/Contents/Resources/AgentIcons"
 
 if [ -d "$ROOT_DIR/.build-deps/ghostty-1.4.0/zig-out/share/ghostty" ]; then
     cp -R "$ROOT_DIR/.build-deps/ghostty-1.4.0/zig-out/share/ghostty" "$APP_BUNDLE/Contents/Resources/ghostty"
