@@ -8,13 +8,26 @@ struct WelcomeView: View {
     @State private var pairing = false
 
     var body: some View {
+        // Scrolls only when it must (landscape, the largest text sizes).
+        GeometryReader { proxy in
+            ScrollView {
+                content.frame(minHeight: proxy.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .background(Theme.background)
+        .sheet(isPresented: $pairing) { PairingSheet() }
+    }
+
+    private var content: some View {
         VStack(spacing: 0) {
-            Spacer()
+            Spacer(minLength: 24)
             AvatarCluster()
                 .padding(.bottom, 36)
             VStack(spacing: 12) {
                 Text("Your agents,\nin your pocket")
-                    .font(.system(size: 34, weight: .bold, design: .rounded))
+                    .font(.largeTitle.bold())
+                    .fontDesign(.rounded)
                     .multilineTextAlignment(.center)
                 Text("See which agent on your Mac needs you, read what it's doing, and answer it — from anywhere.")
                     .font(.body)
@@ -22,8 +35,8 @@ struct WelcomeView: View {
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 28)
             }
-            Spacer()
-            VStack(spacing: 12) {
+            Spacer(minLength: 32)
+            VStack(spacing: 8) {
                 Button { pairing = true } label: {
                     Label("Pair with Your Mac", systemImage: "qrcode.viewfinder")
                         .font(.headline)
@@ -34,23 +47,22 @@ struct WelcomeView: View {
 
                 Button("Try the Demo") { library.startDemo() }
                     .font(.subheadline.weight(.semibold))
-                    .padding(.vertical, 6)
+                    .frame(minHeight: 44)
 
                 Text("On your Mac: Arcty › Settings › iPhone")
                     .font(.footnote)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 24)
             .padding(.bottom, 12)
         }
-        .background(Theme.background)
-        .sheet(isPresented: $pairing) { PairingSheet() }
     }
 }
 
 /// The agents Arcty knows, orbiting — the app's promise in one picture.
 private struct AvatarCluster: View {
     @State private var appear = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let items: [(String, RemoteActivity, CGFloat, CGFloat, CGFloat)] = [
         ("claude", .waiting, 0, -8, 76),
         ("codex", .working, -92, 30, 52),
@@ -63,9 +75,9 @@ private struct AvatarCluster: View {
         ZStack {
             ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                 AgentAvatar(agent: item.0, activity: item.1, size: item.4)
-                    .offset(x: item.2, y: appear ? item.3 : item.3 + 20)
+                    .offset(x: item.2, y: appear || reduceMotion ? item.3 : item.3 + 20)
                     .opacity(appear ? 1 : 0)
-                    .animation(.spring(response: 0.6, dampingFraction: 0.7).delay(Double(index) * 0.07), value: appear)
+                    .animation(reduceMotion ? .easeOut(duration: 0.3) : .spring(response: 0.6, dampingFraction: 0.7).delay(Double(index) * 0.07), value: appear)
             }
         }
         .frame(height: 200)
@@ -80,6 +92,7 @@ struct PairingSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var phase: Phase = .scanning
     @State private var pasted = ""
+    @State private var task: Task<Void, Never>?
     var initialLink: PairingLink?
 
     enum Phase: Equatable {
@@ -111,7 +124,12 @@ struct PairingSheet: View {
             .navigationTitle("Pair with Your Mac")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        task?.cancel()
+                        dismiss()
+                    }
+                }
             }
             .task {
                 if let initialLink { pair(initialLink) }
@@ -121,7 +139,7 @@ struct PairingSheet: View {
 
     @ViewBuilder
     private var scanner: some View {
-        Text("In Arcty on your Mac, open **Settings › iPhone**, turn it on and click **Show Pairing Code**.")
+        Text("In Arcty on your Mac, open **Settings › iPhone**, turn on **Allow iPhone to connect**, then click **Show Pairing Code**.")
             .font(.subheadline)
             .foregroundStyle(.secondary)
             .multilineTextAlignment(.center)
@@ -132,7 +150,7 @@ struct PairingSheet: View {
             .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
             .frame(maxHeight: 360)
         } else {
-            ContentUnavailableView("Camera unavailable", systemImage: "camera.fill",
+            ContentUnavailableView("Camera Unavailable", systemImage: "camera.fill",
                                    description: Text("Paste the link instead: click Copy Link next to the code on your Mac."))
         }
         HStack {
@@ -151,14 +169,18 @@ struct PairingSheet: View {
     private func pair(_ link: PairingLink) {
         guard phase == .scanning || initialLink != nil else { return }
         phase = .pairing(link.macName)
-        Task {
+        task = Task {
             do {
                 try await library.pair(link)
+                guard !Task.isCancelled else { return }
                 dismiss()
             } catch SecureChannel.Failure.rejected {
-                phase = .failed("Your Mac didn't accept this code. Show a new code on the Mac and scan again.")
+                phase = .failed("Your Mac didn't accept this code. It may have expired or been used already: show a new code on your Mac and scan it.")
+            } catch SecureChannel.Failure.incompatible {
+                phase = .failed("This version of Arcty Remote doesn't match Arcty on \(link.macName). Update both to the latest version.")
             } catch {
-                phase = .failed("Can't reach \(link.macName). Make sure both are on the same Wi-Fi (or on Tailscale) and Arcty is open.")
+                guard !Task.isCancelled else { return }
+                phase = .failed("Can't reach \(link.macName). Check that Arcty is open, and that this iPhone is on the same Wi-Fi as your Mac (or both are on Tailscale).")
             }
         }
     }

@@ -22,6 +22,8 @@ enum Theme {
     static let waiting = Color(hex: "#FFB340")
     static let finished = Color(hex: "#2B8FFF")
     static let accent = Color(hex: "#2B8FFF")
+    /// Fill of keys and fields on the dark background.
+    static let control = Color.white.opacity(0.11)
 
     /// ANSI 0–15 (dark theme).
     static let ansi: [Color] = [

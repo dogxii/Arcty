@@ -4,6 +4,7 @@ struct SettingsView: View {
     @EnvironmentObject private var library: MacLibrary
     @Environment(\.dismiss) private var dismiss
     @State private var pairing = false
+    @State private var forgetting: PairedMac?
     @AppStorage("terminalFontSize") private var fontSize: Double = 12
 
     var body: some View {
@@ -29,7 +30,10 @@ struct SettingsView: View {
                             }
                         }
                         .swipeActions {
-                            Button("Forget", role: .destructive) { library.forget(mac.id) }
+                            Button("Forget", role: .destructive) { forgetting = mac }
+                        }
+                        .contextMenu {
+                            Button("Forget This Mac…", systemImage: "trash", role: .destructive) { forgetting = mac }
                         }
                     }
                     Button("Pair Another Mac…", systemImage: "plus") { pairing = true }
@@ -37,7 +41,7 @@ struct SettingsView: View {
 
                 Section("Screen") {
                     Stepper(value: $fontSize, in: 8...18, step: 1) {
-                        LabeledContent("Text size", value: "\(Int(fontSize)) pt")
+                        LabeledContent("Terminal Text Size", value: "\(Int(fontSize)) pt")
                     }
                 }
 
@@ -63,6 +67,13 @@ struct SettingsView: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
             .sheet(isPresented: $pairing) { PairingSheet() }
+            .confirmationDialog("Forget \(forgetting?.name ?? "this Mac")?", isPresented: Binding(
+                get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }
+            ), titleVisibility: .visible, presenting: forgetting) { mac in
+                Button("Forget Mac", role: .destructive) { library.forget(mac.id) }
+            } message: { _ in
+                Text("To use it again, pair from Arcty › Settings › iPhone on your Mac.")
+            }
         }
     }
 }

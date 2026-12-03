@@ -35,7 +35,7 @@ final class MacLibrary: ObservableObject {
 
     var current: MacConnection? {
         if let demo { return demo }
-        guard let id = selectedID ?? macs.first?.id, let mac = macs.first(where: { $0.id == id }) else { return nil }
+        guard let mac = macs.first(where: { $0.id == selectedID }) ?? macs.first else { return nil }
         return connection(for: mac)
     }
 
@@ -59,6 +59,10 @@ final class MacLibrary: ObservableObject {
         let mac = PairedMac(id: link.macID, name: link.macName, key: link.macKey, hosts: link.hosts, port: link.port, pairedAt: Date())
         let connection = MacConnection(mac: mac)
         try await connection.connect(pairingCode: link.code)
+        if Task.isCancelled { // Cancel tapped while the Mac was answering
+            connection.deactivate()
+            throw CancellationError()
+        }
         current?.deactivate()
         connections[mac.id]?.deactivate()
         connections[mac.id] = connection
@@ -83,7 +87,11 @@ final class MacLibrary: ObservableObject {
         connections[id] = nil
         macs.removeAll { $0.id == id }
         save()
-        if selectedID == id { selectedID = macs.first?.id }
+        if selectedID == id {
+            selectedID = macs.first?.id
+            UserDefaults.standard.set(selectedID, forKey: "selectedMac")
+            current?.activate()
+        }
     }
 
     func startDemo() {

@@ -8,6 +8,7 @@ struct AgentAvatar: View {
     let agent: String
     var activity: RemoteActivity = .idle
     var size: CGFloat = 40
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var radius: CGFloat { size * 0.27 }
 
@@ -26,7 +27,8 @@ struct AgentAvatar: View {
                         .transition(.scale.combined(with: .opacity))
                 }
             }
-            .animation(.spring(response: 0.35, dampingFraction: 0.7), value: activity)
+            .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.7), value: activity)
+            .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(AgentInfo.name(agent)), \(activity.label)")
     }
 
@@ -62,10 +64,12 @@ struct AgentAvatar: View {
         let inset = -max(3, size * 0.09)
         let shape = RoundedRectangle(cornerRadius: radius - inset, style: .continuous)
         switch activity {
+        // Reduce Motion: the same rings, still — dashed for working, solid for waiting, so the two
+        // stay apart without relying on color.
         case .working:
-            ChasingRing(shape: shape, color: Theme.working, lineWidth: max(1.5, size * 0.05)).padding(inset)
+            ChasingRing(shape: shape, color: Theme.working, lineWidth: max(1.5, size * 0.05), moving: !reduceMotion).padding(inset)
         case .waiting:
-            BreathingRing(shape: shape, color: Theme.waiting, lineWidth: max(1.5, size * 0.055)).padding(inset)
+            BreathingRing(shape: shape, color: Theme.waiting, lineWidth: max(1.5, size * 0.055), moving: !reduceMotion).padding(inset)
         case .busy:
             shape.stroke(Color.white.opacity(0.25), lineWidth: 1).padding(inset)
         default:
@@ -95,12 +99,14 @@ private struct ChasingRing<S: Shape>: View {
     let shape: S
     let color: Color
     let lineWidth: CGFloat
+    let moving: Bool
     @State private var phase: CGFloat = 0
 
     var body: some View {
         shape
             .stroke(color, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, dash: [lineWidth * 5, lineWidth * 3], dashPhase: phase))
             .onAppear {
+                guard moving else { return }
                 withAnimation(.linear(duration: 1.1).repeatForever(autoreverses: false)) { phase = -lineWidth * 16 }
             }
     }
@@ -110,6 +116,7 @@ private struct BreathingRing<S: Shape>: View {
     let shape: S
     let color: Color
     let lineWidth: CGFloat
+    let moving: Bool
     @State private var dim = false
 
     var body: some View {
@@ -117,6 +124,7 @@ private struct BreathingRing<S: Shape>: View {
             .stroke(color, lineWidth: lineWidth)
             .opacity(dim ? 0.35 : 1)
             .onAppear {
+                guard moving else { return }
                 withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { dim = true }
             }
     }

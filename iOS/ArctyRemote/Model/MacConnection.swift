@@ -18,9 +18,10 @@ final class MacConnection: ObservableObject, Identifiable {
 
     @Published private(set) var status: Status = .offline
     @Published private(set) var state: RemoteState?
-    @Published private(set) var screens: [String: RemoteScreen] = [:]
+    /// Screens of watched panes, parsed once on arrival (not on every redraw).
+    @Published private(set) var screens: [String: PaneScreen] = [:]
     @Published private(set) var macName: String
-    /// Last error message from the Mac ("That pane is gone.").
+    /// Last error message from the Mac ("That pane is gone."), shown briefly.
     @Published var notice: String?
 
     let mac: PairedMac
@@ -33,6 +34,8 @@ final class MacConnection: ObservableObject, Identifiable {
     private var retryTask: Task<Void, Never>?
     private var pingTask: Task<Void, Never>?
     private var failures = 0
+    /// Bumped by every connect; a slower, older attempt must not overwrite a newer outcome.
+    private var attempt = 0
     private var demoEngine: DemoEngine?
 
     init(mac: PairedMac) {
@@ -71,16 +74,26 @@ final class MacConnection: ObservableObject, Identifiable {
         if status != .unpaired { status = .offline }
     }
 
+    /// Pull to refresh: reconnects now if not connected, and waits for the outcome.
+    func reconnectNow() async {
+        guard !isDemo, channel == nil else { return }
+        wanted = true
+        failures = 0
+        try? await connect()
+    }
+
     /// Connects now. With `pairingCode`, this is the first connection (pairing).
     func connect(pairingCode: String? = nil) async throws {
         retryTask?.cancel()
+        attempt += 1
+        let mine = attempt
         status = .connecting
         let hello = ClientHello(deviceName: Self.deviceName, appVersion: Self.appVersion, pairingCode: pairingCode)
         do {
             let (channel, server) = try await Self.race(mac: mac, hello: hello)
-            guard wanted || pairingCode != nil, self.channel == nil else {
+            guard mine == attempt, wanted || pairingCode != nil, self.channel == nil else {
                 channel.close()
-                if self.channel == nil { status = .offline }
+                if mine == attempt, self.channel == nil { status = .offline }
                 return
             }
             attach(channel)
@@ -93,11 +106,13 @@ final class MacConnection: ObservableObject, Identifiable {
             failures = 0
             status = .connected
         } catch SecureChannel.Failure.rejected {
-            status = .unpaired
+            if mine == attempt, channel == nil { status = .unpaired }
             throw SecureChannel.Failure.rejected
         } catch {
-            status = .unreachable(Self.describe(error))
-            scheduleRetry()
+            if mine == attempt, channel == nil {
+                status = wanted ? .unreachable(Self.describe(error)) : .offline
+                scheduleRetry()
+            }
             throw error
         }
     }
@@ -125,7 +140,7 @@ final class MacConnection: ObservableObject, Identifiable {
         channel = nil
         pingTask?.cancel()
         guard wanted else { status = .offline; return }
-        status = .unreachable("Connection lost")
+        status = .unreachable("Connection lost. Reconnecting…")
         scheduleRetry(immediately: true)
     }
 
@@ -149,17 +164,26 @@ final class MacConnection: ObservableObject, Identifiable {
             self.state = state
             // Drop screens of panes that closed.
             let alive = Set(state.panes.map(\.id))
-            screens = screens.filter { alive.contains($0.key) }
+            if screens.keys.contains(where: { !alive.contains($0) }) {
+                screens = screens.filter { alive.contains($0.key) }
+            }
         case .screen(let screen):
-            screens[screen.paneID] = screen
+            guard screens[screen.paneID]?.vt != screen.vt else { return }
+            screens[screen.paneID] = PaneScreen(screen, revision: (screens[screen.paneID]?.revision ?? 0) + 1)
         case .error(let text):
             notice = text
+            AccessibilityNotification.Announcement(text).post()
         case .pong:
             break
         }
     }
 
     /// Stream this pane's screen while it is on display (nil: stop).
+    /// Stops streaming `paneID` — unless another pane took over meanwhile.
+    func unwatch(_ paneID: String) {
+        if watched == paneID { watch(nil) }
+    }
+
     func watch(_ paneID: String?) {
         guard watched != paneID else { return }
         watched = paneID
@@ -170,22 +194,31 @@ final class MacConnection: ObservableObject, Identifiable {
         }
     }
 
-    func send(_ text: String, submit: Bool, to paneID: String) {
+    /// Whether input can reach the Mac right now.
+    var canSend: Bool { isDemo || channel != nil }
+
+    /// Types `text` (and Return) into the pane. False when offline: nothing was sent.
+    @discardableResult
+    func send(_ text: String, submit: Bool, to paneID: String) -> Bool {
         if let demoEngine {
             demoEngine.input(text + (submit ? "\r" : ""), paneID: paneID)
-            return
+            return true
         }
-        guard let channel else { return }
+        guard let channel else { return false }
         if !text.isEmpty { channel.send(ClientMessage.input(paneID: paneID, text: text)) }
         if submit { channel.send(ClientMessage.key(paneID: paneID, key: .enter)) }
+        return true
     }
 
-    func press(_ key: RemoteKey, in paneID: String) {
+    @discardableResult
+    func press(_ key: RemoteKey, in paneID: String) -> Bool {
         if let demoEngine {
             demoEngine.input(key.bytes, paneID: paneID)
-            return
+            return true
         }
-        channel?.send(ClientMessage.key(paneID: paneID, key: key))
+        guard let channel else { return false }
+        channel.send(ClientMessage.key(paneID: paneID, key: key))
+        return true
     }
 
     // MARK: - Connecting
@@ -216,9 +249,9 @@ final class MacConnection: ObservableObject, Identifiable {
 
     static func describe(_ error: Error) -> String {
         switch error {
-        case SecureChannel.Failure.timedOut: return "Mac didn't answer"
+        case SecureChannel.Failure.timedOut: return "Your Mac didn't answer"
         case SecureChannel.Failure.unreachable: return "Can't reach your Mac"
-        case SecureChannel.Failure.incompatible: return "Update Arcty or Arcty Remote"
+        case SecureChannel.Failure.incompatible: return "Update Arcty and Arcty Remote"
         case SecureChannel.Failure.rejected: return "This iPhone isn't paired anymore"
         default: return "Can't reach your Mac"
         }
@@ -306,5 +339,21 @@ final class OnceFlag: @unchecked Sendable {
         if done { return false }
         done = true
         return true
+    }
+}
+
+/// A pane's screen, parsed: styled lines plus the menu it shows, if any. `revision` changes with
+/// every new screen, so a tapped answer can wait for the agent to react.
+struct PaneScreen: Equatable {
+    let vt: String
+    let lines: [TerminalLine]
+    let prompt: ScreenPrompt?
+    let revision: Int
+
+    init(_ screen: RemoteScreen, revision: Int) {
+        vt = screen.vt
+        lines = TerminalText.parse(screen.vt)
+        prompt = ScreenChoices.detect(in: lines.map(\.text))
+        self.revision = revision
     }
 }

@@ -3,7 +3,7 @@ import SwiftUI
 
 /// A pane's screen as styled text. Long lines wrap to the phone's width (agents write prose,
 /// and a 120-column screen shrunk to fit a phone is unreadable).
-struct TerminalScreen: View {
+struct TerminalScreen: View, Equatable {
     let lines: [TerminalLine]
     var fontSize: CGFloat = 12
 
@@ -12,6 +12,16 @@ struct TerminalScreen: View {
             .lineSpacing(2)
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityLabel(Self.spoken(lines))
+    }
+
+    /// What VoiceOver reads: the words, without box drawing, spinners and blank lines.
+    static func spoken(_ lines: [TerminalLine]) -> String {
+        let noise = CharacterSet(charactersIn: "\u{2500}"..."\u{259F}").union(CharacterSet(charactersIn: "\u{2800}"..."\u{28FF}"))
+        return lines
+            .map { String(String.UnicodeScalarView($0.text.unicodeScalars.filter { !noise.contains($0) })).trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n")
     }
 
     static func attributed(_ lines: [TerminalLine], fontSize: CGFloat) -> AttributedString {

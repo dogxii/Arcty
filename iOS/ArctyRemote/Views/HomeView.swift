@@ -44,8 +44,8 @@ struct HomeView: View {
                         }
                     }
                 }
-                if connection.status == .connected, panes.isEmpty {
-                    ContentUnavailableView("No tabs open", systemImage: "rectangle.dashed",
+                if connection.status == .connected, connection.state != nil, panes.isEmpty {
+                    ContentUnavailableView("No Tabs Open", systemImage: "rectangle.dashed",
                                            description: Text("Open a tab in Arcty on your Mac and it shows up here."))
                         .listRowBackground(Color.clear)
                 }
@@ -62,15 +62,12 @@ struct HomeView: View {
                         .accessibilityLabel("Settings")
                 }
             }
-            .refreshable {
-                connection.deactivate()
-                connection.activate()
-                try? await Task.sleep(for: .milliseconds(600))
-            }
+            .refreshable { await connection.reconnectNow() }
             .navigationDestination(for: String.self) { paneID in
                 PaneView(connection: connection, paneID: paneID)
             }
             .sheet(isPresented: $showSettings) { SettingsView() }
+            .overlay(alignment: .top) { NoticeToast(connection: connection) }
             .onOpenURL { url in
                 // A notification or Shortcut can open a pane: arcty://pane/<id>
                 if url.host == "pane", let id = url.pathComponents.dropFirst().first { path = [id] }
@@ -78,9 +75,24 @@ struct HomeView: View {
         }
         .task {
             connection.activate()
+            #if DEBUG
             if let id = ProcessInfo.processInfo.environment["ARCTY_OPEN_PANE"] {
                 try? await Task.sleep(for: .seconds(1))
                 path = [id]
+            }
+            #endif
+        }
+        // VoiceOver hears what sighted users see change: the link, and agents that need you.
+        .onChange(of: connection.status) { old, new in
+            if new == .connected, old != .connected {
+                AccessibilityNotification.Announcement("Connected to \(connection.macName)").post()
+            } else if old == .connected, new != .connected {
+                AccessibilityNotification.Announcement("Disconnected from \(connection.macName)").post()
+            }
+        }
+        .onChange(of: needsYou.map(\.id)) { old, new in
+            for pane in needsYou where !old.contains(pane.id) {
+                AccessibilityNotification.Announcement(NeedsYouRow.headline(pane)).post()
             }
         }
     }
@@ -88,10 +100,11 @@ struct HomeView: View {
 
 struct PaneRow: View {
     let pane: RemotePane
+    @ScaledMetric(relativeTo: .body) private var avatar: CGFloat = 38
 
     var body: some View {
         HStack(spacing: 12) {
-            AgentAvatar(agent: pane.agent, activity: pane.activity, size: 38)
+            AgentAvatar(agent: pane.agent, activity: pane.activity, size: min(avatar, 64))
                 .padding(4)
             VStack(alignment: .leading, spacing: 2) {
                 Text(pane.topic ?? pane.name)
@@ -110,6 +123,18 @@ struct PaneRow: View {
             }
         }
         .padding(.vertical, 2)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken)
+    }
+
+    /// Topic, agent and state first, then where it runs.
+    private var spoken: String {
+        var parts = [pane.topic ?? pane.name]
+        if pane.topic != nil || !pane.agent.isEmpty { parts.append(pane.agent.isEmpty ? pane.name : AgentInfo.name(pane.agent)) }
+        if pane.activity != .idle { parts.append(pane.activity == .busy ? (pane.command ?? "Running") : pane.activity.label) }
+        parts.append(pane.folder)
+        if let branch = pane.branch { parts.append("branch \(branch)") }
+        return parts.joined(separator: ", ")
     }
 
     private var subtitle: String {
@@ -123,13 +148,19 @@ struct PaneRow: View {
 
 struct NeedsYouRow: View {
     let pane: RemotePane
+    @ScaledMetric(relativeTo: .body) private var avatar: CGFloat = 44
+
+    static func headline(_ pane: RemotePane) -> String {
+        pane.activity == .waiting ? "\(pane.name) needs you" : "\(pane.name) is done"
+    }
 
     var body: some View {
         HStack(spacing: 12) {
-            AgentAvatar(agent: pane.agent, activity: pane.activity, size: 44)
+            AgentAvatar(agent: pane.agent, activity: pane.activity, size: min(avatar, 72))
                 .padding(4)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(pane.activity == .waiting ? "\(pane.name) is waiting for you" : "\(pane.name) is done")
+                Text(Self.headline(pane))
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(pane.activity.tint)
                 Text(pane.topic ?? pane.folder)
@@ -142,39 +173,7 @@ struct NeedsYouRow: View {
             }
         }
         .padding(.vertical, 4)
-    }
-}
-
-struct StatusDot: View {
-    let status: MacConnection.Status
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Circle()
-                .fill(color)
-                .frame(width: 8, height: 8)
-                .shadow(color: color.opacity(0.6), radius: 3)
-            Text(label).font(.footnote.weight(.medium)).foregroundStyle(.secondary)
-        }
         .accessibilityElement(children: .combine)
-    }
-
-    private var color: Color {
-        switch status {
-        case .connected: return Theme.working
-        case .connecting: return Theme.waiting
-        default: return .red
-        }
-    }
-
-    private var label: String {
-        switch status {
-        case .connected: return "Live"
-        case .connecting: return "Connecting"
-        case .offline: return "Offline"
-        case .unpaired: return "Not paired"
-        case .unreachable: return "Offline"
-        }
     }
 }
 
@@ -216,8 +215,8 @@ struct ConnectionBanner: View {
     private var detail: String {
         switch connection.status {
         case .unpaired: return "Pair again from Arcty › Settings › iPhone on your Mac."
-        case .connecting: return "Looking on this network and at your Mac's addresses."
-        default: return "Make sure Arcty is open on your Mac with Settings › iPhone turned on, and that this iPhone is on the same Wi-Fi — or both are on Tailscale."
+        case .connecting: return "Make sure Arcty is open on your Mac."
+        default: return "Open Arcty on your Mac and check that Settings › iPhone is on. This iPhone needs the same Wi-Fi, or Tailscale on both. Pull down to try again."
         }
     }
 }

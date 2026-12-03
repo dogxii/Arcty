@@ -8,9 +8,19 @@ enum PhoneIdentity {
     private static let service = "dev.arcty.remote.identity"
     private static let account = "phone"
 
-    static let key: Noise.PrivateKey = load() ?? loadFile() ?? create()
+    static let key: Noise.PrivateKey = {
+        switch load() {
+        case .found(let key): return key
+        case .missing: return loadFile() ?? create()
+        // The Keychain is there but failed (locked, interrupted): never replace the key then —
+        // that would silently unpair this phone from every Mac. Use a throwaway key this launch.
+        case .unavailable: return loadFile() ?? Noise.PrivateKey()
+        }
+    }()
 
-    private static func load() -> Noise.PrivateKey? {
+    private enum Lookup { case found(Noise.PrivateKey), missing, unavailable }
+
+    private static func load() -> Lookup {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -19,9 +29,17 @@ enum PhoneIdentity {
             kSecMatchLimit as String: kSecMatchLimitOne
         ]
         var item: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
-              let data = item as? Data else { return nil }
-        return try? Noise.PrivateKey(rawRepresentation: data)
+        switch SecItemCopyMatching(query as CFDictionary, &item) {
+        case errSecSuccess:
+            guard let data = item as? Data, let key = try? Noise.PrivateKey(rawRepresentation: data) else { return .unavailable }
+            return .found(key)
+        case errSecItemNotFound:
+            return .missing
+        case errSecMissingEntitlement, errSecNotAvailable:
+            return .missing // no Keychain at all (unsigned simulator build): the file fallback
+        default:
+            return .unavailable
+        }
     }
 
     private static func create() -> Noise.PrivateKey {

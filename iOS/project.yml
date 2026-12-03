@@ -41,6 +41,8 @@ targets:
     info:
       path: ArctyRemote/Info.plist
       properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSBonjourServices: [_arcty._tcp]
         # Only Apple's built-in crypto (CryptoKit), standard algorithms; see docs/remote/PLAN.md.
         ITSAppUsesNonExemptEncryption: false
