@@ -764,6 +764,7 @@ private struct SidebarTabRow: View {
                         .padding(.vertical, DS.Space.xs)
                         .padding(.leading, DS.Sidebar.rowPadding + DS.Sidebar.iconColumn / 2)
                 }
+                .padding(.top, DS.Space.xxs)
                 .padding(.bottom, DS.Space.xs)
             }
         }
@@ -779,8 +780,9 @@ private struct SidebarTabRow: View {
         // The logo already says which agent it is: the row says what it's doing. The name only
         // shows when there's nothing better ("Claude 2", a shell's job or folder, your own name).
         let title = pane.customName ?? pane.agentTopic ?? name
-        // Icon starts where the parent's text does (x = 48); the guide runs under the parent's icon.
-        let iconX = DS.Sidebar.rowPadding + DS.Sidebar.iconColumn + DS.Sidebar.iconGap
+        // Icon centered where the parent's text starts (x = 48), close to the guide under the
+        // parent's icon (x = 28), so the block reads as belonging to the row above.
+        let iconX = DS.Sidebar.rowPadding + DS.Sidebar.iconColumn + DS.Sidebar.iconGap - DS.Sidebar.nestedIconColumn / 2
         return HStack(spacing: DS.Space.sm) {
             Group {
                 if pane.agentCLI != .none {

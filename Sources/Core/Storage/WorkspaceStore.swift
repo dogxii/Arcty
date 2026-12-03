@@ -981,12 +981,21 @@ public final class WorkspaceStore: ObservableObject {
     /// become "Claude 1" and "Claude 2". Custom names are left alone.
     public func paneNames(in tab: WorkspaceTab) -> [String: String] {
         let panes = tab.rootNode.allTerminalPaneIDs.compactMap { state.panes[$0] }
+        var folderCounts: [String: Int] = [:]
+        for pane in panes where pane.customName == nil { folderCounts[pane.displayName, default: 0] += 1 }
+        // Idle shells are named after their folder, but several in one folder would all read
+        // "demo-repo 1…4" (the number truncated away): they become "Shell 1…4"; the folder is
+        // already in the tab's title and the pane's header.
+        func base(_ pane: PaneMetadata) -> String {
+            let idleShell = pane.customName == nil && pane.agentCLI == .none && pane.runningCommand == nil
+            return idleShell && (folderCounts[pane.displayName] ?? 0) > 1 ? AgentCLI.none.displayName : pane.displayName
+        }
         var counts: [String: Int] = [:]
-        for pane in panes where pane.customName == nil { counts[pane.displayName, default: 0] += 1 }
+        for pane in panes where pane.customName == nil { counts[base(pane), default: 0] += 1 }
         var seen: [String: Int] = [:]
         var result: [String: String] = [:]
         for pane in panes {
-            let base = pane.displayName
+            let base = base(pane)
             if pane.customName == nil, (counts[base] ?? 0) > 1 {
                 seen[base, default: 0] += 1
                 result[pane.id] = "\(base) \(seen[base]!)"

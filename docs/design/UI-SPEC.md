@@ -48,8 +48,9 @@ only for code, diffs and paths that get copied (`DS.code`).
 - Space pills: 28 tall, 16 horizontal padding (the first dot lands on x = 28), `radiusMedium`.
   The strip's top is flush with the top of the terminal card.
 - Heights: row 32, nested pane row 26, section header 28. Rows are 2 apart; sections 12.
-- Nested panes: tree guide at x = 28 (under the parent's icon); their 16-wide icon starts at
-  x = 48 (where the parent's text starts), text 6 after.
+- Nested panes: tree guide at x = 28 (under the parent's icon); their 16-wide icon centered at
+  x = 48 (where the parent's text starts), text 6 after; focus highlight starts 6 past the guide.
+- Names never repeat what the row above says: shells sharing the tab's folder are "Shell 1…n".
 - One line per row. A second line (worktree folder, pane path) goes in the tooltip.
 
 ## Panels

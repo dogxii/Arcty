@@ -60,7 +60,7 @@ enum DS {
         static let sectionSpacing: CGFloat = 12
         /// Close / add buttons: `trailingButton` square, centered in a `iconColumn`-wide column.
         static let trailingButton: CGFloat = 20
-        /// Nested pane rows: their icon starts where the parent's text does.
+        /// Nested pane rows: their icon is centered where the parent's text starts.
         static let nestedIconColumn: CGFloat = 16
     }
 
