@@ -275,6 +275,53 @@ public final class TerminalSurfaceView: NSView {
         performBindingAction("select_all")
     }
 
+    // MARK: - Accessibility
+
+    // VoiceOver reads the pane as a text area: the visible screen, and the selection. Read only
+    // when an assistive app asks, so it costs nothing otherwise.
+
+    public override func isAccessibilityElement() -> Bool { true }
+    public override func accessibilityRole() -> NSAccessibility.Role? { .textArea }
+    public override func accessibilityRoleDescription() -> String? { "terminal" }
+
+    public override func accessibilityLabel() -> String? {
+        WorkspaceStore.shared.state.panes[paneID].map { "Terminal, \($0.displayName)" } ?? "Terminal"
+    }
+
+    public override func accessibilityValue() -> Any? { visibleText() ?? "" }
+
+    public override func accessibilitySelectedText() -> String? {
+        guard let surface, ghostty_surface_has_selection(surface) else { return nil }
+        var text = ghostty_text_s()
+        guard ghostty_surface_read_selection(surface, &text) else { return nil }
+        defer { ghostty_surface_free_text(surface, &text) }
+        return Self.string(text)
+    }
+
+    public override func accessibilityNumberOfCharacters() -> Int {
+        (visibleText() as NSString?)?.length ?? 0
+    }
+
+    /// The text on screen now (not the scrollback), lines trimmed.
+    private func visibleText() -> String? {
+        guard let surface else { return nil }
+        let selection = ghostty_selection_s(
+            top_left: ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_TOP_LEFT, x: 0, y: 0),
+            bottom_right: ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_BOTTOM_RIGHT, x: 0, y: 0),
+            rectangle: false
+        )
+        var text = ghostty_text_s()
+        guard ghostty_surface_read_text(surface, selection, &text) else { return nil }
+        defer { ghostty_surface_free_text(surface, &text) }
+        return Self.string(text)
+    }
+
+    private static func string(_ text: ghostty_text_s) -> String? {
+        guard let bytes = text.text, text.text_len > 0 else { return nil }
+        let buffer = UnsafeBufferPointer(start: UnsafeRawPointer(bytes).assumingMemoryBound(to: UInt8.self), count: Int(text.text_len))
+        return String(decoding: buffer, as: UTF8.self)
+    }
+
     /// Right-click menu, shown when the program in the pane doesn't take the click itself
     /// (mouse reporting). Splits and search go through Ghostty's own actions, like their shortcuts.
     public override func menu(for event: NSEvent) -> NSMenu? {

@@ -311,6 +311,15 @@ public final class MainWindowController: NSWindowController {
             .receive(on: DispatchQueue.main)
             .sink { _ in GhosttyRuntime.shared.reloadConfig() }
             .store(in: &cancellables)
+
+        // Typing goes back to the terminal once an in-place rename ends.
+        store.$renamingTabID
+            .removeDuplicates()
+            .dropFirst()
+            .filter { $0 == nil }
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.focusActiveTerminal() }
+            .store(in: &cancellables)
     }
 
     private func applyTheme() {
@@ -1043,8 +1052,13 @@ public final class MainWindowController: NSWindowController {
         }
     }
 
+    /// Renames in place in the sidebar, like Finder; a sheet only when the sidebar is hidden.
     private func promptRenameTab(_ tabID: String) {
         guard let window, let tab = store.state.tabs.first(where: { $0.id == tabID }) else { return }
+        if store.state.sidebarVisible, tab.spaceID == store.state.activeSpaceID {
+            store.renamingTabID = tabID
+            return
+        }
         let alert = NSAlert()
         alert.messageText = "Rename Tab"
         alert.informativeText = "Leave empty to name the tab after its folder automatically."

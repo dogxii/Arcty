@@ -759,11 +759,15 @@ private struct SidebarTabRow: View {
             statusIndicator
                 .frame(width: 24)
 
-            Text(rowTitle)
-                .font(DS.ui(13, isSelected ? .medium : .regular))
-                .foregroundColor(isSelected ? palette.textPrimary.swiftUIColor : palette.textSecondary.swiftUIColor)
-                .lineLimit(1)
-                .truncationMode(.tail)
+            if store.renamingTabID == tab.id {
+                TabRenameField(tab: tab, store: store, palette: palette, initial: rowTitle, placeholder: autoTitle)
+            } else {
+                Text(rowTitle)
+                    .font(DS.ui(13, isSelected ? .medium : .regular))
+                    .foregroundColor(isSelected ? palette.textPrimary.swiftUIColor : palette.textSecondary.swiftUIColor)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
 
             Spacer(minLength: 4)
 
@@ -828,6 +832,11 @@ private struct SidebarTabRow: View {
         .accessibilityAction { store.selectTab(tab.id) }
         .accessibilityAction(named: "Rename Tab", onRename)
         .accessibilityAction(named: "Close Tab", onClose)
+    }
+
+    /// What the tab is called with no custom name: what Rename falls back to when cleared.
+    private var autoTitle: String {
+        primaryPane.map { WorkspaceStore.folderLabel(for: $0.cwd) } ?? displayTitle
     }
 
     private var accessibilityTitle: String {
@@ -895,5 +904,59 @@ extension PaneActivity {
     /// Status dot colour shared by sidebar, top bar and pane headers.
     func dotColor(_ palette: ThemeEngine.Palette) -> Color {
         Color(nsColor: PaneHeaderView.dotColor(self, palette: palette))
+    }
+}
+
+/// Finder-style rename in the sidebar row: Return or clicking away saves, Escape cancels,
+/// an empty name goes back to naming the tab automatically.
+private struct TabRenameField: View {
+    let tab: WorkspaceTab
+    @ObservedObject var store: WorkspaceStore
+    let palette: ThemeEngine.Palette
+    let initial: String
+    let placeholder: String
+
+    @State private var text = ""
+    @State private var finished = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        TextField(placeholder, text: $text)
+            .textFieldStyle(.plain)
+            .font(DS.ui(13, .medium))
+            .foregroundColor(palette.textPrimary.swiftUIColor)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 2)
+            .background(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(palette.field.swiftUIColor)
+                    .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .strokeBorder(palette.accent.swiftUIColor, lineWidth: 1.5))
+            )
+            .padding(.leading, -5)
+            .focusEffectDisabled() // the accent border is the focus ring
+            .focused($focused)
+            .onAppear {
+                text = initial
+                DispatchQueue.main.async { focused = true }
+            }
+            .onSubmit { finish(save: true) }
+            .onExitCommand { finish(save: false) }
+            .onChange(of: focused) { _, isFocused in
+                if !isFocused { finish(save: true) }
+            }
+            .accessibilityLabel("Tab name")
+    }
+
+    private func finish(save: Bool) {
+        guard !finished else { return }
+        finished = true
+        let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Unchanged: keep following the agent's topic or the folder instead of freezing it.
+        if save, name != initial || tab.customTitle != nil {
+            store.renameTab(tabID: tab.id, title: name)
+        }
+        if store.renamingTabID == tab.id { store.renamingTabID = nil }
     }
 }

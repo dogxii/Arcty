@@ -54,6 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let panels = Set((env["ARCTY_DEBUG_SHOW"] ?? "").split(separator: ",").map(String.init))
         if panels.contains("inspector"), !WorkspaceStore.shared.state.inspectorVisible { controller.toggleInspector() }
         if panels.contains("composer") { controller.toggleComposer() }
+        if panels.contains("rename") { controller.renameActiveTab() }
         if panels.contains("omnibar") { controller.toggleOmnibar(initialQuery: env["ARCTY_DEBUG_QUERY"] ?? "") }
         if let path = env["ARCTY_DEBUG_MARKS"], !path.isEmpty {
             AgentMark.writeContactSheet(to: URL(fileURLWithPath: path))
@@ -132,6 +133,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         return true
     }
 
+    /// Tabs normally outlive Arcty (zmx keeps them running). Without zmx they end with the app,
+    /// so quitting asks first — the one case where ⌘Q loses work.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let tabs = WorkspaceStore.shared.state.tabs.count
+        guard ZmxSessionManager.shared.executablePath == nil, tabs > 0 else { return .terminateNow }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = tabs == 1 ? "Quit Arcty and Close Your Tab?" : "Quit Arcty and Close \(tabs) Tabs?"
+        alert.informativeText = "Arcty can't keep tabs running after it quits on this Mac, so anything running in them will stop."
+        alert.addButton(withTitle: "Quit")
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         WorkspaceStore.shared.saveNow()
     }
@@ -202,6 +217,10 @@ enum MainMenuBuilder {
         typealias MWC = MainWindowController
 
         // App
+        let services = NSMenu(title: "Services")
+        NSApp.servicesMenu = services
+        let servicesItem = NSMenuItem(title: "Services", action: nil, keyEquivalent: "")
+        servicesItem.submenu = services
         _ = submenu("Arcty", [
             item("About Arcty", #selector(AppDelegate.showAbout(_:)), target: NSApp.delegate),
             .separator(),
@@ -209,6 +228,8 @@ enum MainMenuBuilder {
             .separator(),
             item("Open Ghostty Config…", #selector(MWC.openGhosttyConfig(_:)), target: c),
             item("Reload Ghostty Config", #selector(MWC.reloadGhosttyConfig(_:)), ",", [.command, .shift], target: c),
+            .separator(),
+            servicesItem,
             .separator(),
             item("Hide Arcty", #selector(NSApplication.hide(_:)), "h", target: NSApp),
             item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option], target: NSApp),

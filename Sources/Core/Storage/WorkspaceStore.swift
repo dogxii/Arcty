@@ -344,6 +344,8 @@ public final class WorkspaceStore: ObservableObject {
     @Published public var state: PersistedAppState
     @Published public var activePreviewURL: URL?
     @Published public var requestedInspectorTab: Int = 0 // 0 = diff, 1 = preview, 2 = artifacts
+    /// The tab being renamed in place in the sidebar (UI only, not saved).
+    @Published public var renamingTabID: String?
 
     private let stateURL: URL
     /// How long a closed tab's sessions stay alive for Reopen Closed Tab (Settings › Advanced).
