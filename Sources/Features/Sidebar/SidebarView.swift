@@ -277,9 +277,10 @@ public struct SidebarView: View {
                                 Image(systemName: "arrow.uturn.backward")
                                     .font(.system(size: 11, weight: .medium))
                                 Text(verbatim: store.state.closedTabs.count == 1
-                                     ? "Reopen closed tab"
-                                     : "Reopen closed tab (\(store.state.closedTabs.count))")
+                                     ? "Reopen Tab"
+                                     : "Reopen Tab (\(store.state.closedTabs.count))")
                                     .font(DS.ui(12))
+                                    .lineLimit(1)
                             }
                             .padding(.horizontal, 8)
                             .frame(height: 26)
