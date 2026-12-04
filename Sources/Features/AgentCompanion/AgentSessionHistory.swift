@@ -273,6 +273,9 @@ enum AgentSessionHistory {
 }
 
 extension AgentCLI {
+    /// Its conversations can be resumed by id (Gemini's only by list position).
+    var canResume: Bool { [.claude, .codex, .opencode, .agy].contains(self) }
+
     /// The shell line resuming one of this agent's conversations, or nil when it can't.
     func resumeCommand(sessionID: String) -> String? {
         guard let exe = executable else { return nil }

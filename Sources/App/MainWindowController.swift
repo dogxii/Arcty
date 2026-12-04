@@ -569,22 +569,13 @@ public final class MainWindowController: NSWindowController {
     private func updatePaneHeaders() {
         guard let tab = store.activeTab else { return }
         // A conversation cut off when the pane's session died: offer it back in that pane.
-        var interrupted: [String: (AgentSessionRef, String)] = [:]
-        for leafID in tab.rootNode.allLeafIDs {
-            if case .terminal(let paneID) = tab.rootNode.content(forLeafID: leafID),
-               let ref = store.interruptedConversations[paneID] {
-                interrupted[leafID] = (ref, paneID)
-            }
-        }
         splitContainer.updateInterrupted(
-            interrupted.mapValues(\.0),
-            resume: { [weak self] leafID in
-                guard let paneID = interrupted[leafID]?.1 else { return }
+            store.interruptedConversations,
+            resume: { [weak self] paneID in
                 self?.store.resumeInterrupted(paneID: paneID)
                 self?.focusActiveTerminal()
             },
-            dismiss: { [weak self] leafID in
-                guard let paneID = interrupted[leafID]?.1 else { return }
+            dismiss: { [weak self] paneID in
                 self?.store.dismissInterrupted(paneID: paneID)
             }
         )
@@ -876,9 +867,6 @@ public final class MainWindowController: NSWindowController {
         }
         if step.hasPrefix("spaces=") {
             for name in step.dropFirst("spaces=".count).split(separator: "+") { store.createSpace(name: String(name)) }
-        }
-        if step.hasPrefix("sidebarwidth="), let w = Double(step.dropFirst("sidebarwidth=".count)) {
-            store.state.sidebarWidth = w
         }
         if step == "keeper" {
             ConversationKeeper.track()

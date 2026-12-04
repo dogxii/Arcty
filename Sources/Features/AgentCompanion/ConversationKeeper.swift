@@ -40,7 +40,6 @@ enum ConversationKeeper {
         let paneID: String
         let agent: AgentCLI
         let cwd: String
-        let current: AgentSessionRef?
     }
 
     static func track() {
@@ -54,9 +53,9 @@ enum ConversationKeeper {
         }
         if ended { store.save() }
         let probes = store.state.panes.values
-            .filter { $0.agentCLI.resumeCommand(sessionID: "x") != nil }
+            .filter { $0.agentCLI.canResume }
             .sorted { $0.lastActiveAt > $1.lastActiveAt }
-            .map { Probe(paneID: $0.id, agent: $0.agentCLI, cwd: $0.cwd, current: $0.agentSession) }
+            .map { Probe(paneID: $0.id, agent: $0.agentCLI, cwd: $0.cwd) }
         guard !probes.isEmpty else { return }
         DispatchQueue.global(qos: .utility).async {
             let assignments = match(probes, AgentSessionHistory.load())

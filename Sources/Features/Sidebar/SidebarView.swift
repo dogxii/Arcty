@@ -28,6 +28,9 @@ public struct SidebarView: View {
     @AppStorage("sidebar.worktreesExpanded") private var worktreesExpanded: Bool = false
     @State private var blueprintsExpanded: Bool = true
     @Namespace private var selectionNamespace
+    /// The spaces strip: all of it, and the part on screen ("+" becomes a menu when they differ).
+    @State private var spacesContentWidth: CGFloat = 0
+    @State private var spacesVisibleWidth: CGFloat = 0
 
     public init(
         store: WorkspaceStore = .shared,
@@ -132,23 +135,21 @@ public struct SidebarView: View {
 
     /// Spaces across the top, scrolling sideways when there are more than fit. "+" makes a new
     /// space while they all fit; once some are scrolled out of sight it opens a menu of every
-    /// space (the current one checked) with New Space at the bottom.
+    /// space (the current one checked) with New Space at the bottom. Both "+" are the same
+    /// size, so switching never changes the strip's width.
     private func spacesStrip(palette p: ThemeEngine.Palette) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: DS.Space.xs) {
+        HStack(spacing: DS.Space.xs) {
+            ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: DS.Space.xxs) {
                     ForEach(store.state.spaces) { space in spacePill(space, palette: p) }
                 }
-                Spacer(minLength: 0)
-                newSpaceButton(palette: p)
+                .onGeometryChange(for: CGFloat.self, of: \.size.width) { spacesContentWidth = $0 }
             }
-            HStack(spacing: DS.Space.xs) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: DS.Space.xxs) {
-                        ForEach(store.state.spaces) { space in spacePill(space, palette: p) }
-                    }
-                }
+            .onGeometryChange(for: CGFloat.self, of: \.size.width) { spacesVisibleWidth = $0 }
+            if spacesContentWidth > spacesVisibleWidth + 0.5 {
                 spacesMenu(palette: p)
+            } else {
+                newSpaceButton(palette: p)
             }
         }
         // Top flush with the terminal card; "+" in the rows' trailing column.

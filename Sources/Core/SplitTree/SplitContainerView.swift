@@ -128,10 +128,11 @@ public final class SplitContainerView: NSView {
         }
     }
 
-    /// Shows "conversation interrupted · Resume" in the panes that have one (leaf ID → it).
+    /// Shows "conversation interrupted · Resume" in the panes that have one (pane ID → it).
     public func updateInterrupted(_ refs: [String: AgentSessionRef], resume: @escaping (String) -> Void, dismiss: @escaping (String) -> Void) {
-        for (leafID, wrapper) in leafWrappers {
-            wrapper.setInterrupted(refs[leafID], resume: { resume(leafID) }, dismiss: { dismiss(leafID) })
+        for wrapper in leafWrappers.values {
+            guard let paneID = wrapper.terminalPaneID else { continue }
+            wrapper.setInterrupted(refs[paneID], resume: { resume(paneID) }, dismiss: { dismiss(paneID) })
         }
     }
 
@@ -319,6 +320,11 @@ final class PaneChromeView: NSView {
             surface.searchFocusRequested = false
             bar.focusField()
         }
+    }
+
+    /// The pane this leaf shows, when it is a terminal ("term:<pane ID>").
+    var terminalPaneID: String? {
+        contentID.hasPrefix("term:") ? String(contentID.dropFirst(5)) : nil
     }
 
     func setInterrupted(_ ref: AgentSessionRef?, resume: @escaping () -> Void, dismiss: @escaping () -> Void) {
