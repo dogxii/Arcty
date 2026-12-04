@@ -123,11 +123,6 @@ public final class ZmxSessionManager: Sendable {
         return runZmx(arguments: args)
     }
 
-    /// The whole history (scrollback and screen), with colors when `vt`.
-    public func captureHistory(sessionName: String, vt: Bool = true) -> String? {
-        runZmx(arguments: vt ? ["history", sessionName, "--vt"] : ["history", sessionName])
-    }
-
     /// Permanently kills a zmx session (closing a split, trash TTL expiry, or an explicit purge).
     /// Runs in the background: spawning zmx must never stall the main thread on Cmd+W.
     public func killSession(_ sessionName: String, force: Bool = false) {

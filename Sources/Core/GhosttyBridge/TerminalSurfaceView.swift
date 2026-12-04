@@ -264,6 +264,16 @@ public final class TerminalSurfaceView: NSView {
         NSPasteboard.general.setString(str, forType: .string)
     }
 
+    /// Where the selection starts, in this view's coordinates (nil without one).
+    public func selectionOrigin() -> NSPoint? {
+        guard let surface, ghostty_surface_has_selection(surface) else { return nil }
+        var text = ghostty_text_s()
+        guard ghostty_surface_read_selection(surface, &text) else { return nil }
+        defer { ghostty_surface_free_text(surface, &text) }
+        // Ghostty counts from the top; AppKit from the bottom.
+        return NSPoint(x: text.tl_px_x, y: bounds.height - text.tl_px_y)
+    }
+
     /// The selected text, or nil when nothing is selected.
     public func selectionText() -> String? {
         guard let surface, ghostty_surface_has_selection(surface) else { return nil }
@@ -377,7 +387,8 @@ public final class TerminalSurfaceView: NSView {
             NSSound.beep()
             return
         }
-        SelectionTranslation.show(text, in: self, at: point ?? NSPoint(x: bounds.midX, y: bounds.maxY - 40))
+        let anchor = point ?? selectionOrigin() ?? NSPoint(x: bounds.midX, y: bounds.maxY - 40)
+        SelectionTranslation.show(text, in: self, at: anchor)
     }
     @objc private func contextClear() { performBindingAction("clear_screen") }
 
