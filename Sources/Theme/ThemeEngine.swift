@@ -128,7 +128,27 @@ public final class ThemeEngine: ObservableObject {
         let bg = readColor(config, key: "background") ?? (NSColor(hex: "#141417") ?? .black)
         let fg = readColor(config, key: "foreground") ?? (NSColor(hex: "#F0F0F2") ?? .white)
         lastColors = (bg, fg)
+        terminalColors = (Self.hex(bg), Self.hex(fg), readANSI(config))
         rederive()
+    }
+
+    /// The terminal's background, foreground and ANSI 0–15 as "#RRGGBB" (for Arcty Remote).
+    public private(set) var terminalColors: (background: String, foreground: String, ansi: [String])?
+
+    private func readANSI(_ config: ghostty_config_t) -> [String] {
+        var palette = ghostty_config_palette_s()
+        let key = "palette"
+        let ok = key.withCString { ghostty_config_get(config, &palette, $0, UInt(key.utf8.count)) }
+        guard ok else { return [] }
+        return withUnsafeBytes(of: palette.colors) { raw in
+            let colors = raw.bindMemory(to: ghostty_config_color_s.self)
+            return (0..<16).map { String(format: "#%02X%02X%02X", colors[$0].r, colors[$0].g, colors[$0].b) }
+        }
+    }
+
+    private static func hex(_ color: NSColor) -> String {
+        let c = color.usingColorSpace(.sRGB) ?? color
+        return String(format: "#%02X%02X%02X", Int(round(c.redComponent * 255)), Int(round(c.greenComponent * 255)), Int(round(c.blueComponent * 255)))
     }
 
     private func readColor(_ config: ghostty_config_t, key: String) -> NSColor? {

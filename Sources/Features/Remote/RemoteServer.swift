@@ -2,6 +2,7 @@ import AppKit
 import ArctyRemoteKit
 import Combine
 import Foundation
+import ImageIO
 import Network
 import SystemConfiguration
 
@@ -276,6 +277,54 @@ final class RemoteServer: ObservableObject {
 
         case .key(let paneID, let remoteKey):
             type(remoteKey.bytes, into: paneID, for: key)
+
+        case .image(let paneID, let data):
+            attach(data, to: paneID, for: key)
+        }
+    }
+
+    /// Saves a photo from the phone next to clipboard captures and pastes its path into the pane,
+    /// as dropping a file on the terminal would: Claude Code, Codex and the like attach it.
+    private func attach(_ data: Data, to paneID: String, for key: ObjectIdentifier) {
+        guard let pane = WorkspaceStore.shared.state.panes[paneID] else {
+            peers[key]?.channel.send(ServerMessage.error("That pane is gone."))
+            return
+        }
+        let ext: String
+        if data.starts(with: [0xFF, 0xD8, 0xFF]) {
+            ext = "jpg"
+        } else if data.starts(with: [0x89, 0x50, 0x4E, 0x47]) {
+            ext = "png"
+        } else {
+            peers[key]?.channel.send(ServerMessage.error("That isn't a JPEG or PNG image."))
+            return
+        }
+        guard data.count <= RemoteProtocol.maxImageSize,
+              let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) > 0 else {
+            peers[key]?.channel.send(ServerMessage.error("Couldn't read that image."))
+            return
+        }
+        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".cache/arcty/captures", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd-HHmmss-SSS"
+        let file = dir.appendingPathComponent("phone-\(formatter.string(from: Date())).\(ext)")
+        guard (try? data.write(to: file, options: .atomic)) != nil else {
+            peers[key]?.channel.send(ServerMessage.error("Couldn't save the image on the Mac."))
+            return
+        }
+        let path = file.path.replacingOccurrences(of: " ", with: "\\ ") + " "
+        if let view = TabSleepingController.shared.existingSurface(for: paneID), view.surface != nil {
+            // Ghostty brackets the paste only if the program asked for it.
+            view.pasteText(path)
+            refreshScreen(key)
+        } else {
+            let session = pane.zmxSessionName
+            Task.detached(priority: .userInitiated) {
+                ZmxSessionManager.shared.sendText(path, to: session, bracketedPaste: true)
+                try? await Task.sleep(for: .milliseconds(60))
+                await MainActor.run { RemoteServer.shared.refreshScreen(key) }
+            }
         }
     }
 
@@ -349,7 +398,10 @@ final class RemoteServer: ObservableObject {
                 }
             }
         }
-        return RemoteState(spaces: spaces, panes: panes)
+        let theme = ThemeEngine.shared.terminalColors.flatMap { colors in
+            colors.ansi.count == 16 ? RemoteTheme(background: colors.background, foreground: colors.foreground, ansi: colors.ansi) : nil
+        }
+        return RemoteState(spaces: spaces, panes: panes, theme: theme)
     }
 
     // MARK: - Storage & environment

@@ -210,6 +210,17 @@ final class MacConnection: ObservableObject, Identifiable {
         return true
     }
 
+    /// A photo for the agent; the Mac pastes its saved path into the pane.
+    func sendImage(_ data: Data, to paneID: String) -> Bool {
+        if let demoEngine {
+            demoEngine.input("~/.cache/arcty/captures/phone-photo.jpg ", paneID: paneID)
+            return true
+        }
+        guard let channel else { return false }
+        channel.send(ClientMessage.image(paneID: paneID, data: data))
+        return true
+    }
+
     @discardableResult
     func press(_ key: RemoteKey, in paneID: String) -> Bool {
         if let demoEngine {
@@ -347,12 +358,15 @@ final class OnceFlag: @unchecked Sendable {
 struct PaneScreen: Equatable {
     let vt: String
     let lines: [TerminalLine]
+    /// `lines` laid out for the phone: lines broken at the Mac's width joined again.
+    let display: [TerminalLine]
     let prompt: ScreenPrompt?
     let revision: Int
 
     init(_ screen: RemoteScreen, revision: Int) {
         vt = screen.vt
         lines = TerminalText.parse(screen.vt)
+        display = TerminalLayout.reflow(lines)
         prompt = ScreenChoices.detect(in: lines.map(\.text))
         self.revision = revision
     }

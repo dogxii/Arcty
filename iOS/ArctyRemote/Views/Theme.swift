@@ -31,7 +31,32 @@ enum Theme {
         "#585B70", "#F38BA8", "#A6E3A1", "#F9E2AF", "#89B4FA", "#F5C2E7", "#94E2D5", "#A6ADC8"
     ].map(Color.init(hex:))
 
-    static func color(_ c: TerminalColor) -> Color {
+}
+
+/// The colors a pane's text is drawn with: the Mac's own terminal theme when it sends one, so
+/// a screen looks the same on the phone as on the Mac.
+struct TerminalPalette: Equatable {
+    var background: Color
+    var foreground: Color
+    var ansi: [Color]
+
+    static let standard = TerminalPalette(background: Theme.terminalBackground, foreground: Theme.terminalForeground, ansi: Theme.ansi)
+
+    init(background: Color, foreground: Color, ansi: [Color]) {
+        self.background = background
+        self.foreground = foreground
+        self.ansi = ansi
+    }
+
+    init(_ theme: RemoteTheme?) {
+        guard let theme, theme.ansi.count == 16 else {
+            self = .standard
+            return
+        }
+        self.init(background: Color(hex: theme.background), foreground: Color(hex: theme.foreground), ansi: theme.ansi.map(Color.init(hex:)))
+    }
+
+    func color(_ c: TerminalColor) -> Color {
         switch c {
         case .rgb(let r, let g, let b): return Color(r, g, b)
         case .palette(let n) where n < 16: return ansi[Int(n)]
