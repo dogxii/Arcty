@@ -216,7 +216,11 @@ struct ConnectionBanner: View {
         switch connection.status {
         case .unpaired: return String(localized: "Pair again from Arcty › Settings › iPhone on your Mac.")
         case .connecting: return String(localized: "Make sure Arcty is open on your Mac.")
-        default: return String(localized: "Open Arcty on your Mac and check that Settings › iPhone is on. This iPhone needs the same Wi-Fi, or Tailscale on both. Pull down to try again.")
+        default:
+            if connection.mac.relay != nil {
+                return String(localized: "Open Arcty on your Mac and check that Settings › iPhone is on. Pull down to try again.")
+            }
+            return String(localized: "Open Arcty on your Mac, check that Settings › iPhone is on, and put this iPhone on the same Wi-Fi as your Mac. Pull down to try again.")
         }
     }
 }

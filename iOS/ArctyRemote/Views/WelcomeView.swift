@@ -180,7 +180,9 @@ struct PairingSheet: View {
                 phase = .failed(String(localized: "This version of Arcty Remote doesn't match Arcty on \(link.macName). Update both to the latest version."))
             } catch {
                 guard !Task.isCancelled else { return }
-                phase = .failed(String(localized: "Can't reach \(link.macName). Check that Arcty is open, and that this iPhone is on the same Wi-Fi as your Mac (or both are on Tailscale)."))
+                phase = .failed(link.relay != nil
+                    ? String(localized: "Can't reach \(link.macName). Check that Arcty is open on your Mac and that this iPhone is online.")
+                    : String(localized: "Can't reach \(link.macName). Check that Arcty is open, and that this iPhone is on the same Wi-Fi as your Mac."))
             }
         }
     }
