@@ -176,7 +176,6 @@ public final class ArctySettings: ObservableObject {
             case "showPaneHeaders": showPaneHeaders = v == "true"
             case "nameTabsByTopic": nameTabsByTopic = v == "true"
             case "dockBadge": dockBadge = v == "true"
-            case "checkForUpdates": checkForUpdates = v == "true"
             case "remoteEnabled": remoteEnabled = v == "true"
             case "remoteRelayEnabled": remoteRelayEnabled = v == "true"
             case "remoteRelayURL": remoteRelayURL = v

@@ -13,9 +13,10 @@ struct AppVersion: Comparable, CustomStringConvertible, Sendable {
         var text = raw.trimmingCharacters(in: .whitespaces)
         if text.hasPrefix("v") || text.hasPrefix("V") { text.removeFirst() }
         let parts = text.split(separator: "-", maxSplits: 1).map(String.init)
-        guard let numbers = parts.first?.split(separator: ".").map({ Int($0) }),
-              (1...3).contains(numbers.count), numbers.allSatisfy({ $0 != nil }) else { return nil }
-        core = numbers.compactMap { $0 } + Array(repeating: 0, count: 3 - numbers.count)
+        let fields = parts.first?.split(separator: ".", omittingEmptySubsequences: false) ?? []
+        let numbers = fields.compactMap { Int($0) }
+        guard (1...3).contains(fields.count), numbers.count == fields.count else { return nil }
+        core = numbers + Array(repeating: 0, count: 3 - numbers.count)
         prerelease = parts.count > 1 ? parts[1].split(separator: ".").map(String.init) : []
         description = text
     }
@@ -47,7 +48,6 @@ struct AppVersion: Comparable, CustomStringConvertible, Sendable {
 @MainActor
 final class UpdateChecker: ObservableObject {
     static let shared = UpdateChecker()
-    static let releasesPage = URL(string: "https://github.com/dogxii/Arcty/releases")!
     /// Notification userInfo key holding the release page to open.
     nonisolated static let releaseURLUserInfoKey = "arcty.releaseURL"
     private static let api = URL(string: "https://api.github.com/repos/dogxii/Arcty/releases?per_page=20")!

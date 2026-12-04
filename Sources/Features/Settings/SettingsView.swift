@@ -105,22 +105,17 @@ struct SettingsView: View {
 
     var body: some View {
         NavigationSplitView {
-            List(SettingsSection.allCases, selection: Binding(
-                get: { nav.section },
-                set: { if let s = $0 { nav.section = s } }
-            )) { section in
-                Label {
-                    Text(section.title)
-                } icon: {
-                    SectionTile(section: section)
+            // A plain stack, not a List: eight rows never need to scroll, and a List's top margin
+            // got scrolled away and back as the selection changed, so the column jumped.
+            VStack(spacing: DS.Space.xxs) {
+                ForEach(SettingsSection.allCases) { section in
+                    SectionRow(section: section, selected: nav.section == section) { nav.section = section }
                 }
-                // 32 pt rows, like the main window's sidebar: the default 28 crowds the tiles.
-                .padding(.vertical, DS.Space.xxs)
-                .tag(section)
+                Spacer()
             }
-            .listStyle(.sidebar)
+            .padding(.horizontal, DS.Space.md)
             // There is no toolbar, so without this the first row hugs the traffic lights.
-            .contentMargins(.top, DS.Space.md, for: .scrollContent)
+            .padding(.top, DS.Space.md)
             .navigationSplitViewColumnWidth(196)
             .toolbar(removing: .sidebarToggle)
         } detail: {
@@ -143,6 +138,37 @@ struct SettingsView: View {
         case .advanced: AdvancedPane(settings: settings)
         case .about: AboutPane()
         }
+    }
+}
+
+/// A sidebar row, drawn like a native one: accent fill when selected in the key window, gray otherwise.
+private struct SectionRow: View {
+    let section: SettingsSection
+    let selected: Bool
+    let select: () -> Void
+    @Environment(\.controlActiveState) private var activeState
+
+    var body: some View {
+        Button(action: select) {
+            HStack(spacing: DS.Space.sm) {
+                SectionTile(section: section)
+                Text(section.title)
+                Spacer(minLength: 0)
+            }
+            // 32 pt rows, like the main window's sidebar.
+            .frame(height: 32)
+            .padding(.horizontal, DS.Space.sm)
+            .foregroundStyle(selected && activeState == .key ? Color.white : Color.primary)
+            .background(selection, in: RoundedRectangle(cornerRadius: DS.radiusSmall, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var selection: Color {
+        guard selected else { return .clear }
+        return activeState == .key ? Color.accentColor : Color.primary.opacity(0.1)
     }
 }
 

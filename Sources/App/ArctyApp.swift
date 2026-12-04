@@ -129,7 +129,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { Self.debugType(keys, in: controller.window) }
         }
         // `ARCTY_DEBUG_STEPS="3:split,6:send,9:prompt=review,12:prompt=task=Fix login!"` runs
-        // steps at those seconds: split, sidebar (show/hide), space (next space),
+        // steps at those seconds: split, sidebar (show/hide), space (next space), size=<w>x<h>,
+        // settings=<section>, snapshot=<png>, settingsshot=<png>, spaces=<name>+<name>,
         // send (select all in the focused pane, Send to Agent),
         // prompt=<file name>[=<input>] (a trailing ! starts a new agent tab).
         for step in (env["ARCTY_DEBUG_STEPS"] ?? "").split(separator: ",") {

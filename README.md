@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/arcty.png" alt="Arcty with two Claude Code tabs, one waiting for approval, and the Changes inspector showing a diff">
+  <img src="docs/images/arcty.png" alt="Arcty with Claude Code waiting for approval, Codex working in a split beside it, Gemini done in another tab, and the Changes inspector showing a diff">
 </p>
 
 > [!NOTE]
