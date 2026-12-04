@@ -5,8 +5,8 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_NAME="Arcty"
 # The release tag without its "v". Bump VERSION and BUILD for each release: Arcty compares
 # VERSION with the tags on GitHub to tell people about updates.
-VERSION="0.1.0-alpha.3"
-BUILD="3"
+VERSION="0.1.0-alpha.4"
+BUILD="4"
 BUILD_CONFIG="${1:-debug}"
 APP_BUNDLE="$ROOT_DIR/build/${APP_NAME}.app"
 

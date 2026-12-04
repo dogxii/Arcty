@@ -192,7 +192,7 @@ public final class ArctySettings: ObservableObject {
         newTabLocation = .currentFolder
         confirmClosingBusyPane = true
         checkForUpdates = true
-        spaceTint = .normal
+        spaceTint = .subtle
         dimInactiveSplits = true
         showPaneHeaders = true
         nameTabsByTopic = true
