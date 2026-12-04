@@ -487,9 +487,6 @@ final class AgentAvatarView: NSView {
             MainActor.assumeIsolated {
                 for view in Self.animated.allObjects where view.window != nil && !view.isAnimatingStatus {
                     view.updateStatus(animated: false)
-                    ActivityLog.record("ring healed: \(view.agent.rawValue) \(view.activity) window visible=\(view.window?.isVisible == true)"
-                        + " occluded=\(view.window?.occlusionState.contains(.visible) == false) app active=\(NSApp.isActive)"
-                        + " key=\(view.window?.isKeyWindow == true)")
                 }
                 if Self.animated.allObjects.isEmpty {
                     Self.healTimer?.invalidate()
