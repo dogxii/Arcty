@@ -899,6 +899,9 @@ public final class MainWindowController: NSWindowController {
         if step == "split" { splitHorizontal() }
         if step == "sidebar" { toggleSidebar() }
         if step == "omnibar" { toggleOmnibar(initialQuery: "") }
+        if step.hasPrefix("settings="), let section = SettingsSection(rawValue: String(step.dropFirst("settings=".count))) {
+            SettingsWindowController.shared.show(section)
+        }
         // size=<w>x<h> sets the window's content size (points) for screenshots. The window frame
         // autosave is shared with the everyday Arcty, so it is switched off first.
         if step.hasPrefix("size="), let window {
