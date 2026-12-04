@@ -868,6 +868,18 @@ public final class MainWindowController: NSWindowController {
         if step == "split" { splitHorizontal() }
         if step == "sidebar" { toggleSidebar() }
         if step == "omnibar" { toggleOmnibar(initialQuery: "") }
+        if step.hasPrefix("snapshot="), let view = window?.contentView,
+           let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+            // The window drawn by the app itself: no screen-recording permission needed.
+            view.cacheDisplay(in: view.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: String(step.dropFirst("snapshot=".count))))
+        }
+        if step.hasPrefix("spaces=") {
+            for name in step.dropFirst("spaces=".count).split(separator: "+") { store.createSpace(name: String(name)) }
+        }
+        if step.hasPrefix("sidebarwidth="), let w = Double(step.dropFirst("sidebarwidth=".count)) {
+            store.state.sidebarWidth = w
+        }
         if step == "keeper" {
             ConversationKeeper.track()
         }

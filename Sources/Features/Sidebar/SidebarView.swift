@@ -130,85 +130,205 @@ public struct SidebarView: View {
 
     // MARK: - Pieces
 
+    /// Spaces across the top. All named while they fit; when they don't, the current one keeps
+    /// its name and the others become their color dots (in order, one click away, name on
+    /// hover), and "+" becomes a menu of every space with New Space at the bottom. No
+    /// scrolling sideways to find one.
     private func spacesStrip(palette p: ThemeEngine.Palette) -> some View {
-        HStack(spacing: DS.Space.xs) {
-            ScrollView(.horizontal, showsIndicators: false) {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: DS.Space.xs) {
                 HStack(spacing: DS.Space.xxs) {
-                    ForEach(store.state.spaces) { space in
-                        let isSelected = space.id == store.state.activeSpaceID
-                        Button {
-                            withAnimation(DS.spring) { store.selectSpace(space.id) }
-                        } label: {
-                            // Padding 16 puts the first dot on the rows' icon column (x = 28).
-                            HStack(spacing: DS.Space.md) {
-                                Circle()
-                                    .fill((NSColor(hex: space.accentHex) ?? p.accent).swiftUIColor)
-                                    .frame(width: 8, height: 8)
-                                    .shadow(color: (NSColor(hex: space.accentHex) ?? p.accent).swiftUIColor.opacity(isSelected ? 0.6 : 0), radius: 3)
-                                Text(space.name)
-                                    .font(DS.ui(DS.Text.body, isSelected ? .semibold : .medium))
-                                    .lineLimit(1)
-                            }
-                            .foregroundColor(isSelected ? p.textPrimary.swiftUIColor : p.textSecondary.swiftUIColor)
-                            .padding(.horizontal, DS.Space.xl)
-                            .frame(height: DS.Sidebar.sectionHeaderHeight)
-                            .background {
-                                if isSelected {
-                                    RoundedRectangle(cornerRadius: DS.radiusMedium, style: .continuous)
-                                        .fill(p.surfaceSelected.swiftUIColor)
-                                        .matchedGeometryEffect(id: "space-selection", in: selectionNamespace)
-                                }
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(PressableStyle())
-                        .contextMenu {
-                            Button("Rename Space…") {
-                                onRenameSpace(space.id)
-                            }
-                            Menu("Color") {
-                                ForEach(WorkspaceStore.spaceColors, id: \.hex) { swatch in
-                                    Button {
-                                        withAnimation(DS.ease) { store.setSpaceColor(spaceID: space.id, hex: swatch.hex) }
-                                    } label: {
-                                        if swatch.hex.caseInsensitiveCompare(space.accentHex) == .orderedSame {
-                                            Label(swatch.name, systemImage: "checkmark")
-                                        } else {
-                                            Text(swatch.name)
-                                        }
-                                    }
-                                }
-                                Divider()
-                                Button("Custom Color…") {
-                                    SpaceColorPanel.shared.pick(initial: space.accentHex) { hex in
-                                        store.setSpaceColor(spaceID: space.id, hex: hex)
-                                    }
-                                }
-                            }
-                            if store.state.spaces.count > 1 {
-                                Divider()
-                                Button("Delete Space…", role: .destructive) {
-                                    onDeleteSpace(space.id)
-                                }
+                    ForEach(store.state.spaces) { space in spacePill(space, palette: p) }
+                }
+                Spacer(minLength: 0)
+                newSpaceButton(palette: p)
+            }
+            // As many of the other spaces as fit, as dots, nearest the current one first (so
+            // the strip keeps its order); every space is in the menu either way.
+            ForEach(Array(stride(from: max(0, store.state.spaces.count - 1), through: 0, by: -1)), id: \.self) { dots in
+                HStack(spacing: DS.Space.xs) {
+                    HStack(spacing: DS.Space.xxs) {
+                        ForEach(spacesAround(keeping: dots)) { space in
+                            if space.id == store.state.activeSpaceID {
+                                spacePill(space, palette: p, compact: true)
+                            } else {
+                                spaceDot(space, palette: p)
                             }
                         }
                     }
+                    Spacer(minLength: 0)
+                    spacesMenu(palette: p)
                 }
             }
-
-            Button(action: onCreateSpace) {
-                Image(systemName: "plus")
-                    .font(.system(size: 11, weight: .medium))
-                    .frame(width: DS.Sidebar.iconColumn, height: DS.Sidebar.iconColumn)
-            }
-            .buttonStyle(GhostButtonStyle(palette: p))
-            .help("New Space from Folder… (⇧⌘N)")
-            .accessibilityLabel("New Space from Folder")
         }
-        // Top flush with the terminal card; "+" in the rows' trailing column.
+        // Top flush with the terminal card; "+" (or the menu) in the rows' trailing column.
         .padding(.leading, DS.Sidebar.inset)
         .padding(.trailing, DS.Sidebar.inset + DS.Sidebar.rowPadding)
         .padding(.bottom, DS.Space.md)
+    }
+
+    /// The current space and the `count` others nearest to it, in strip order.
+    private func spacesAround(keeping count: Int) -> [Space] {
+        let spaces = store.state.spaces
+        guard let current = spaces.firstIndex(where: { $0.id == store.state.activeSpaceID }) else { return Array(spaces.prefix(count + 1)) }
+        let nearest = spaces.indices.filter { $0 != current }
+            .sorted { abs($0 - current) != abs($1 - current) ? abs($0 - current) < abs($1 - current) : $0 < $1 }
+            .prefix(count)
+        return (Array(nearest) + [current]).sorted().map { spaces[$0] }
+    }
+
+    private func spaceColor(_ space: Space, _ p: ThemeEngine.Palette) -> Color {
+        (NSColor(hex: space.accentHex) ?? p.accent).swiftUIColor
+    }
+
+    /// `compact` beside dots: tighter, a long name cut short, so the dots get the room.
+    private func spacePill(_ space: Space, palette p: ThemeEngine.Palette, compact: Bool = false) -> some View {
+        let isSelected = space.id == store.state.activeSpaceID
+        return Button {
+            withAnimation(DS.spring) { store.selectSpace(space.id) }
+        } label: {
+            // Padding 16 puts the first dot on the rows' icon column (x = 28).
+            HStack(spacing: DS.Space.md) {
+                Circle()
+                    .fill(spaceColor(space, p))
+                    .frame(width: 8, height: 8)
+                    .shadow(color: spaceColor(space, p).opacity(isSelected ? 0.6 : 0), radius: 3)
+                Text(compact ? Self.short(space.name) : space.name)
+                    .font(DS.ui(DS.Text.body, isSelected ? .semibold : .medium))
+                    .lineLimit(1)
+            }
+            .foregroundColor(isSelected ? p.textPrimary.swiftUIColor : p.textSecondary.swiftUIColor)
+            .padding(.horizontal, compact ? DS.Space.lg : DS.Space.xl)
+            .frame(height: DS.Sidebar.sectionHeaderHeight)
+            .background {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: DS.radiusMedium, style: .continuous)
+                        .fill(p.surfaceSelected.swiftUIColor)
+                        .matchedGeometryEffect(id: "space-selection", in: selectionNamespace)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableStyle())
+        .contextMenu { spaceActions(space) }
+    }
+
+    /// A name cut to about 14 Latin letters (a CJK character counts twice), for the pill that
+    /// sits beside dots: a short name keeps its own width.
+    private static func short(_ name: String) -> String {
+        var width = 0
+        var out = ""
+        for ch in name {
+            width += ch.unicodeScalars.contains { $0.value >= 0x1100 } ? 2 : 1
+            if width > 14 { return out + "…" }
+            out.append(ch)
+        }
+        return out
+    }
+
+    /// A space that doesn't fit by name: its color, its name on hover.
+    private func spaceDot(_ space: Space, palette p: ThemeEngine.Palette) -> some View {
+        Button {
+            withAnimation(DS.spring) { store.selectSpace(space.id) }
+        } label: {
+            Circle()
+                .fill(spaceColor(space, p))
+                .frame(width: 8, height: 8)
+                .frame(width: 14, height: DS.Sidebar.sectionHeaderHeight)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableStyle())
+        .help(space.name)
+        .accessibilityLabel(space.name)
+        .contextMenu { spaceActions(space) }
+    }
+
+    private func newSpaceButton(palette p: ThemeEngine.Palette) -> some View {
+        Button(action: onCreateSpace) {
+            Image(systemName: "plus")
+                .font(.system(size: 11, weight: .medium))
+                .frame(width: DS.Sidebar.iconColumn, height: DS.Sidebar.iconColumn)
+        }
+        .buttonStyle(GhostButtonStyle(palette: p))
+        .help("New Space from Folder… (⇧⌘N)")
+        .accessibilityLabel("New Space from Folder")
+    }
+
+    /// Every space by name (the current one checked), then New Space.
+    private func spacesMenu(palette p: ThemeEngine.Palette) -> some View {
+        Menu {
+            Picker("Spaces", selection: Binding(
+                get: { store.state.activeSpaceID },
+                set: { id in withAnimation(DS.spring) { store.selectSpace(id) } }
+            )) {
+                ForEach(store.state.spaces) { space in
+                    Label {
+                        Text(space.name)
+                    } icon: {
+                        Image(nsImage: Self.dot(space.accentHex))
+                    }
+                    .tag(space.id)
+                }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+            Divider()
+            Button("New Space from Folder…", action: onCreateSpace)
+        } label: {
+            Image(systemName: "chevron.down")
+                .font(.system(size: 10, weight: .semibold))
+                .frame(width: DS.Sidebar.iconColumn, height: DS.Sidebar.iconColumn)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .foregroundColor(p.textSecondary.swiftUIColor)
+        .help("All Spaces")
+        .accessibilityLabel("All Spaces")
+    }
+
+    /// A colored dot for menus, which draw SF Symbols in one color.
+    private static func dot(_ hex: String) -> NSImage {
+        let image = NSImage(size: NSSize(width: 10, height: 10), flipped: false) { rect in
+            (NSColor(hex: hex) ?? .systemBlue).setFill()
+            NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1)).fill()
+            return true
+        }
+        image.isTemplate = false
+        return image
+    }
+
+    @ViewBuilder
+    private func spaceActions(_ space: Space) -> some View {
+        Button("Rename Space…") {
+            onRenameSpace(space.id)
+        }
+        Menu("Color") {
+            ForEach(WorkspaceStore.spaceColors, id: \.hex) { swatch in
+                Button {
+                    withAnimation(DS.ease) { store.setSpaceColor(spaceID: space.id, hex: swatch.hex) }
+                } label: {
+                    if swatch.hex.caseInsensitiveCompare(space.accentHex) == .orderedSame {
+                        Label(swatch.name, systemImage: "checkmark")
+                    } else {
+                        Text(swatch.name)
+                    }
+                }
+            }
+            Divider()
+            Button("Custom Color…") {
+                SpaceColorPanel.shared.pick(initial: space.accentHex) { hex in
+                    store.setSpaceColor(spaceID: space.id, hex: hex)
+                }
+            }
+        }
+        if store.state.spaces.count > 1 {
+            Divider()
+            Button("Delete Space…", role: .destructive) {
+                onDeleteSpace(space.id)
+            }
+        }
     }
 
     private func newTabRow(palette p: ThemeEngine.Palette) -> some View {
