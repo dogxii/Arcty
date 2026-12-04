@@ -132,6 +132,8 @@ public struct OmnibarView: View {
     /// Prompt files for the focused pane's project and yours, read as the palette opens.
     @State private var prompts: [AgentPrompt] = []
     /// A prompt waiting for its `{{input}}`: the field asks for it instead of searching.
+    /// Conversations agents saved on this Mac (read as the palette opens; cached after that).
+    @State private var sessions: [PastSession] = []
     @State private var pendingPrompt: AgentPrompt?
     @State private var pendingNewTab = false
     @State private var promptInput = ""
@@ -164,9 +166,13 @@ public struct OmnibarView: View {
         case launchAgent(AgentCLI)
         case space(Space)
         case prompt(AgentPrompt)
+        case session(PastSession)
+        case continueAgent(AgentCLI)
 
         var id: String {
             switch self {
+            case .session(let s): return "session:\(s.id)"
+            case .continueAgent(let a): return "continue:\(a.rawValue)"
             case .prompt(let p): return "prompt:\(p.id)"
             case .space(let s): return "space:\(s.id)"
             case .launchAgent(let a): return "agent:\(a.rawValue)"
@@ -274,7 +280,21 @@ public struct OmnibarView: View {
                 if let score = FuzzyMatch.score(query: trimmed, in: "New \(agent.displayName) Tab", extra: "\(agent.executable ?? "") agent start launch") {
                     scored.append((.launchAgent(agent), score + 250))
                 }
+                if agent.continueCommand != nil,
+                   let score = FuzzyMatch.score(query: trimmed, in: "Continue Last \(agent.displayName) Conversation", extra: "\(agent.executable ?? "") resume session history previous") {
+                    scored.append((.continueAgent(agent), score + 240))
+                }
             }
+            // Past conversations by title: this project's first, at most eight.
+            let here = store.focusedTerminalPane()?.cwd ?? ""
+            let matched = sessions.compactMap { session -> (Entry, Int)? in
+                guard let score = FuzzyMatch.score(query: trimmed, in: session.title,
+                                                   extra: "\(session.agent.displayName) \(WorkspaceStore.folderLabel(for: session.cwd)) resume conversation session history")
+                else { return nil }
+                let local = !here.isEmpty && (here == session.cwd || here.hasPrefix(session.cwd + "/") || session.cwd.hasPrefix(here + "/"))
+                return (.session(session), score + 60 + (local ? 40 : 0))
+            }
+            scored += matched.sorted { $0.1 > $1.1 }.prefix(8)
         }
 
         for bp in store.blueprints {
@@ -447,6 +467,14 @@ public struct OmnibarView: View {
                             onDismiss()
                             store.createAgentTab(agent)
                         }
+                        .contextMenu {
+                            if agent.continueCommand != nil {
+                                Button("Continue Last Conversation Here") {
+                                    onDismiss()
+                                    store.continueLastConversation(agent)
+                                }
+                            }
+                        }
                     }
                     Spacer(minLength: 0)
                 }
@@ -541,7 +569,9 @@ public struct OmnibarView: View {
             DispatchQueue.global(qos: .userInitiated).async {
                 let list = GitWorktreeService.listWorktrees(for: cwd)
                 let found = PromptLibrary.load(repoRoot: GitWorktreeService.repoRoot(for: cwd))
+                let past = AgentSessionHistory.load()
                 DispatchQueue.main.async {
+                    self.sessions = past
                     // Only worth listing when the repo actually has more than one worktree.
                     self.worktrees = list.count > 1 ? list : []
                     self.prompts = found
@@ -565,6 +595,13 @@ public struct OmnibarView: View {
             guard query.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed else { return }
             pathCompletions = found
         }
+    }
+
+    /// "5 min ago", "yesterday".
+    static func ago(_ date: Date) -> String {
+        let f = RelativeDateTimeFormatter()
+        f.unitsStyle = .short
+        return f.localizedString(for: date, relativeTo: Date())
     }
 
     static func tildify(_ path: String) -> String {
@@ -698,6 +735,24 @@ public struct OmnibarView: View {
                 Spacer(minLength: DS.Space.md)
                 trailing(destination(of: prompt, newTab: false), p, show: isSelected)
 
+            case .session(let session):
+                AgentGlyph(agent: session.agent, size: 18).frame(width: 20)
+                Text(session.title)
+                    .font(DS.ui(DS.Text.body, .medium))
+                    .foregroundColor(p.textPrimary.swiftUIColor)
+                    .lineLimit(1)
+                detailText("\(WorkspaceStore.folderLabel(for: session.cwd)) · \(Self.ago(session.updated))", p)
+                Spacer(minLength: DS.Space.md)
+                trailing(store.livePane(for: session) == nil ? "Resume" : "Go to pane", p, show: isSelected)
+
+            case .continueAgent(let agent):
+                AgentGlyph(agent: agent, size: 18).frame(width: 20)
+                Text("Continue Last \(agent.displayName) Conversation")
+                    .font(DS.ui(DS.Text.body, .medium))
+                    .foregroundColor(p.textPrimary.swiftUIColor)
+                detailText("in \(WorkspaceStore.folderLabel(for: store.focusedTerminalPane()?.cwd ?? NSHomeDirectory()))", p)
+                Spacer(minLength: DS.Space.md)
+
             case .worktree(let wt):
                 icon("arrow.triangle.branch", p.textSecondary, p)
                 Text(wt.branch)
@@ -785,6 +840,10 @@ public struct OmnibarView: View {
         switch entry {
         case .prompt(let prompt):
             onRunPrompt(prompt, nil, newTab)
+        case .session(let session):
+            store.resume(session)
+        case .continueAgent(let agent):
+            store.continueLastConversation(agent)
         case .openDirectory(let dir):
             _ = store.createTab(cwd: dir, title: (dir as NSString).lastPathComponent)
         case .tab(let tab, _, _, _, _):

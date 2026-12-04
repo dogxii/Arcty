@@ -25,6 +25,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         Self.dropInheritedAgentSession()
+        // Reads agents' saved conversations once, so the Omnibar's first search is instant.
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 3) { _ = AgentSessionHistory.load() }
 
         if let resPath = Bundle.main.resourcePath {
             let ghosttyRes = (resPath as NSString).appendingPathComponent("ghostty")

@@ -857,6 +857,18 @@ public final class MainWindowController: NSWindowController {
             FileHandle.standardError.write(Data("  avatars created=\(AgentAvatarView.created) animation starts=\(AgentAvatarView.animationStarts)\n".utf8))
         }
         if step == "space" { selectNextSpace() }
+        if step.hasPrefix("resume=") {
+            // The newest saved conversation of that agent, resumed through ARCTY_DEBUG_AGENT_EXE
+            // (the fake agent) so nothing real starts.
+            let agent = AgentCLI(rawValue: String(step.dropFirst("resume=".count)))
+            guard let session = AgentSessionHistory.load().first(where: { $0.agent == agent }),
+                  var command = session.resumeCommand, let exe = session.agent.executable else { return }
+            if let fake = ProcessInfo.processInfo.environment["ARCTY_DEBUG_AGENT_EXE"] {
+                command = fake + command.dropFirst(exe.count)
+            }
+            FileHandle.standardError.write(Data("  resume \(session.title.prefix(40)) in \(session.cwd)\n".utf8))
+            store.createAgentTab(session.agent, cwd: session.cwd, command: command)
+        }
         if step == "translate" {
             focusedSurfaceView()?.performBindingAction("select_all")
             translateSelection(nil)
