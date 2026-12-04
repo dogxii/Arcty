@@ -77,10 +77,17 @@ public final class ArctySettings: ObservableObject {
 
     // Terminal
     @Published public var terminalPadding: Padding { didSet { set(terminalPadding.rawValue, "terminalPadding") } }
+    /// A Ghostty theme name; a `theme =` line in the user's Ghostty config wins over it.
+    @Published public var terminalTheme: String { didSet { set(terminalTheme, "terminalTheme") } }
+    public static let defaultTerminalTheme = "Dogxi Misty"
 
     // iPhone
     /// Arcty Remote may connect (paired phones only). Off by default.
     @Published public var remoteEnabled: Bool { didSet { set(remoteEnabled, "remoteEnabled") } }
+    /// Away from the Mac's network, phones connect through a relay (end-to-end encrypted).
+    @Published public var remoteRelayEnabled: Bool { didSet { set(remoteRelayEnabled, "remoteRelayEnabled") } }
+    /// Empty: Arcty's own relay.
+    @Published public var remoteRelayURL: String { didSet { set(remoteRelayURL, "remoteRelayURL") } }
 
     // Advanced
     /// Background tabs release their GPU surface after this many minutes (0 = never).
@@ -110,9 +117,12 @@ public final class ArctySettings: ObservableObject {
         notificationSound = bool("notificationSound", true)
         dockBadge = bool("dockBadge", true)
         terminalPadding = str("terminalPadding").flatMap(Padding.init) ?? .comfortable
+        terminalTheme = str("terminalTheme") ?? Self.defaultTerminalTheme
         sleepBackgroundTabsMinutes = int("sleepBackgroundTabsMinutes", 5)
         keepClosedTabsMinutes = int("keepClosedTabsMinutes", 30)
         remoteEnabled = bool("remoteEnabled", false)
+        remoteRelayEnabled = bool("remoteRelayEnabled", true)
+        remoteRelayURL = str("remoteRelayURL") ?? ""
     }
 
     private func set(_ value: Any, _ key: String) {
@@ -137,9 +147,12 @@ public final class ArctySettings: ObservableObject {
         notificationSound = fresh.notificationSound
         dockBadge = fresh.dockBadge
         terminalPadding = fresh.terminalPadding
+        terminalTheme = fresh.terminalTheme
         sleepBackgroundTabsMinutes = fresh.sleepBackgroundTabsMinutes
         keepClosedTabsMinutes = fresh.keepClosedTabsMinutes
         remoteEnabled = fresh.remoteEnabled
+        remoteRelayEnabled = fresh.remoteRelayEnabled
+        remoteRelayURL = fresh.remoteRelayURL
     }
 
     /// Dev profile only: `ARCTY_DEBUG_SETTINGS="spaceTint=vivid,terminalPadding=roomy,dimInactiveSplits=false"`
@@ -153,11 +166,14 @@ public final class ArctySettings: ObservableObject {
             case "newTabLocation": if let x = NewTabLocation(rawValue: v) { newTabLocation = x }
             case "spaceTint": if let x = TintStrength(rawValue: v) { spaceTint = x }
             case "terminalPadding": if let x = Padding(rawValue: v) { terminalPadding = x }
+            case "terminalTheme": terminalTheme = v
             case "dimInactiveSplits": dimInactiveSplits = v == "true"
             case "showPaneHeaders": showPaneHeaders = v == "true"
             case "nameTabsByTopic": nameTabsByTopic = v == "true"
             case "dockBadge": dockBadge = v == "true"
             case "remoteEnabled": remoteEnabled = v == "true"
+            case "remoteRelayEnabled": remoteRelayEnabled = v == "true"
+            case "remoteRelayURL": remoteRelayURL = v
             case "hiddenAgents": hiddenAgents = Set(v.split(separator: "+").map(String.init))
             default: break
             }
@@ -180,8 +196,11 @@ public final class ArctySettings: ObservableObject {
         notificationSound = true
         dockBadge = true
         terminalPadding = .comfortable
+        terminalTheme = Self.defaultTerminalTheme
         sleepBackgroundTabsMinutes = 5
         keepClosedTabsMinutes = 30
         remoteEnabled = false
+        remoteRelayEnabled = true
+        remoteRelayURL = ""
     }
 }

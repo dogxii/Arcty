@@ -1,0 +1,12 @@
+{
+  // Arcty Remote relay. Deploy your own: `npm install && npx wrangler deploy`, then put the
+  // printed https://… URL in Arcty › Settings › iPhone › Relay.
+  "name": "arcty-relay",
+  "main": "src/index.js",
+  "compatibility_date": "2025-11-01",
+  "durable_objects": {
+    "bindings": [{ "name": "ROOMS", "class_name": "Room" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+  "observability": { "enabled": false }
+}

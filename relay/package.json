@@ -1,0 +1,12 @@
+{
+  "name": "arcty-relay",
+  "private": true,
+  "description": "Splices Arcty and Arcty Remote together when they aren't on the same network.",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4"
+  }
+}

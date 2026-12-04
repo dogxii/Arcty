@@ -11,6 +11,8 @@ struct PairedMac: Codable, Identifiable, Equatable, Sendable {
     var hosts: [String]
     var port: UInt16
     var pairedAt: Date
+    /// How to reach the Mac from other networks; the Mac sends it (and this phone's token).
+    var relay: RelayAddress?
 }
 
 /// Paired Macs and their connections. Only the Mac on screen is connected, and only while the
@@ -56,7 +58,7 @@ final class MacLibrary: ObservableObject {
 
     /// Pairs with the Mac in the link (scanned or pasted). Throws if the Mac refuses.
     func pair(_ link: PairingLink) async throws {
-        let mac = PairedMac(id: link.macID, name: link.macName, key: link.macKey, hosts: link.hosts, port: link.port, pairedAt: Date())
+        let mac = PairedMac(id: link.macID, name: link.macName, key: link.macKey, hosts: link.hosts, port: link.port, pairedAt: Date(), relay: link.relay)
         let connection = MacConnection(mac: mac)
         try await connection.connect(pairingCode: link.code)
         if Task.isCancelled { // Cancel tapped while the Mac was answering

@@ -23,7 +23,7 @@ xattr -cr /Applications/Arcty.app
 1. Open Arcty. You start in a terminal tab in your home folder.
 2. Start an agent: hover **New Tab** in the sidebar and pick Claude, Codex or another agent you have installed, or press `Cmd+T` for a plain shell.
 3. Keep working elsewhere. When an agent needs you or is done, its tab gets a mark and you get a notification; `Cmd+J` takes you there.
-4. Optional: pair your iPhone in **Settings › iPhone** to see and answer your agents with Arcty Remote.
+4. Optional: pair your iPhone in **Settings › iPhone** to see and answer your agents with Arcty Remote, on the same Wi-Fi or from anywhere (through an end-to-end encrypted relay).
 
 ## Highlights
 
@@ -33,7 +33,7 @@ xattr -cr /Applications/Arcty.app
   - Live Git Diff viewer (`+add -del`) — click any line to inject `@file#L<n>` or **Shift+Click** a range to inject `@file#L<start>-<end>` directly into your active `codex` / `claude` / `agy` / `opencode` CLI.
   - **`Cmd+Click` anything** in the terminal (OSC 8 links, `file://`, Codex `sandbox:/...`, `@path`, relative/absolute paths — even wrapped across 3–4 lines in narrow splits) to open files directly in the right Preview panel.
   - Zero-WebView native Markdown (with GFM tables & Mermaid flowcharts), Fit/Zoom Image preview, PDFKit/QuickLook preview + `kqueue` hot-reload and automatic artifact discovery (`docs/`, `~/.claude/plans/`, `~/.gemini/antigravity-cli/brain/`).
-- **Settings (`Cmd+,`)**: where new tabs open, space tint strength, split dimming and title bars, which agents the launcher offers, which notifications you get (and after how long a turn counts as "done"), terminal padding, tab sleeping and how long closed tabs stay restorable. Fonts, colors and key bindings stay in your Ghostty config (`Cmd+Shift+,` reloads it).
+- **Settings (`Cmd+,`)**: where new tabs open, space tint strength, split dimming and title bars, which agents the launcher offers, which notifications you get (and after how long a turn counts as "done"), the terminal theme (Dogxi Misty by default, or any of Ghostty's built-in themes) and padding, tab sleeping and how long closed tabs stay restorable. Fonts and key bindings stay in your Ghostty config (`Cmd+Shift+,` reloads it); anything set there, including a `theme =` line, wins over Settings.
 - **Multi-Agent CLI & Git Worktree Companion (`claude` / `codex` / `gemini` / `opencode` / `agy` / `copilot` / `cursor-agent` / `amp`)**:
   - Start an agent in one click: hover **New Tab** in the sidebar, or open the Omnibar, and pick from the agents installed on your Mac. The command is typed into your normal shell, so your PATH and rc files apply and you're back at the prompt when the agent exits.
   - Every agent has an avatar (sidebar, pane titles, Omnibar, top bar, notifications) that shows its state: a ring chasing round while it works, a breathing amber ring when it waits for you, a blue check when it's done. Agent logos come from [lobe-icons](https://github.com/lobehub/lobe-icons) (MIT; see `Resources/AgentIcons/NOTICE.md` — the marks belong to their owners). To use your own, put `claude.png` / `.svg` / `.pdf` (named after the agent) in `~/Library/Application Support/Arcty/AgentIcons/` and restart Arcty.

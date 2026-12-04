@@ -9,12 +9,16 @@ import Network
 //   arcty-remote --profile <file> screen <paneID>
 //   arcty-remote --profile <file> send <paneID> <text>
 //   arcty-remote --profile <file> key <paneID> <enter|escape|up|down|interrupt|…>
+//   arcty-remote --profile <file> image <paneID> <jpeg or png file>
+//
+// ARCTY_REMOTE_VIA=relay skips direct addresses and connects through the relay only.
 
 struct Profile: Codable {
     var key: String
     var macKey: String?
     var hosts: [String] = []
     var port: UInt16 = RemoteProtocol.defaultPort
+    var relay: RelayAddress?
 }
 
 func fail(_ message: String) -> Never {
@@ -38,24 +42,31 @@ if command == "pair" {
     profile.macKey = link.macKey.base64URLEncoded
     profile.hosts = link.hosts
     profile.port = link.port
+    profile.relay = link.relay
     pairingCode = link.code
 }
 guard let macKey = profile.macKey.flatMap(Data.init(base64URLEncoded:)) else { fail("not paired: run pair first") }
 
 @MainActor func connect() async throws -> (SecureChannel, ServerHello) {
     var lastError: Error = SecureChannel.Failure.closed
-    for host in ["127.0.0.1"] + profile.hosts {
+    let hello = ClientHello(deviceName: "arcty-remote CLI", appVersion: "dev", pairingCode: pairingCode)
+    let relayOnly = ProcessInfo.processInfo.environment["ARCTY_REMOTE_VIA"] == "relay"
+    for host in relayOnly ? [] : ["127.0.0.1"] + profile.hosts {
         do {
             return try await SecureChannel.connect(
                 to: .hostPort(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: profile.port)!),
                 identity: identity, macKey: macKey,
-                hello: ClientHello(deviceName: "arcty-remote CLI", appVersion: "dev", pairingCode: pairingCode),
+                hello: hello,
                 timeout: 4
             )
         } catch {
             lastError = error
             if case SecureChannel.Failure.rejected = error { throw error }
         }
+    }
+    if let relay = profile.relay {
+        FileHandle.standardError.write(Data("trying relay \(relay.url)\n".utf8))
+        return try await SecureChannel.connect(relay: relay, identity: identity, macKey: macKey, hello: hello)
     }
     throw lastError
 }
@@ -84,8 +95,10 @@ func stripVT(_ s: String) -> String {
 }
 
 let (channel, hello) = try await connect()
+if let hosts = hello.hosts, !hosts.isEmpty { profile.hosts = hosts }
+profile.relay = hello.relay
 try JSONEncoder().encode(profile).write(to: profileURL)
-FileHandle.standardError.write(Data("connected to \(hello.macName) (protocol \(hello.protocolVersion))\n".utf8))
+FileHandle.standardError.write(Data("connected to \(hello.macName) (protocol \(hello.protocolVersion))\(hello.relay == nil ? "" : ", relay known")\n".utf8))
 let inbox = Inbox()
 channel.start(onMessage: { data in
     if let m = try? RemoteCoding.decode(ServerMessage.self, from: data) { inbox.put(m) }
@@ -117,6 +130,13 @@ case "screen":
     let screen = await nextScreen()
     print(stripVT(screen.vt))
     FileHandle.standardError.write(Data(String(format: "screen: %d bytes in %.0f ms\n", screen.vt.utf8.count, Date().timeIntervalSince(t0) * 1000).utf8))
+case "image":
+    guard args.count >= 3, let data = FileManager.default.contents(atPath: args[2]) else { fail("image <paneID> <jpeg or png file>") }
+    channel.send(ClientMessage.watch(paneID: args[1]))
+    _ = await nextScreen()
+    channel.send(ClientMessage.image(paneID: args[1], data: data))
+    let after = await nextScreen()
+    print(stripVT(after.vt))
 case "send", "key":
     guard args.count >= 3 else { fail("\(command) <paneID> <value>") }
     channel.send(ClientMessage.watch(paneID: args[1]))

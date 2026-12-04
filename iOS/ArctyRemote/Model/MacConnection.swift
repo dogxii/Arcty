@@ -24,8 +24,9 @@ final class MacConnection: ObservableObject, Identifiable {
     /// Last error message from the Mac ("That pane is gone."), shown briefly.
     @Published var notice: String?
 
-    let mac: PairedMac
-    nonisolated var id: String { mac.id }
+    /// Updated when the Mac reports new addresses or relay details.
+    private(set) var mac: PairedMac
+    nonisolated let id: String
     var isDemo: Bool { demoEngine != nil }
 
     private var channel: SecureChannel?
@@ -40,6 +41,7 @@ final class MacConnection: ObservableObject, Identifiable {
 
     init(mac: PairedMac) {
         self.mac = mac
+        self.id = mac.id
         macName = mac.name
     }
 
@@ -98,9 +100,12 @@ final class MacConnection: ObservableObject, Identifiable {
             }
             attach(channel)
             macName = server.macName
-            if server.macName != mac.name {
-                var updated = mac
-                updated.name = server.macName
+            var updated = mac
+            updated.name = server.macName
+            if let hosts = server.hosts, !hosts.isEmpty { updated.hosts = hosts }
+            updated.relay = server.relay
+            if updated != mac {
+                mac = updated
                 MacLibrary.shared.update(updated)
             }
             failures = 0
@@ -234,7 +239,8 @@ final class MacConnection: ObservableObject, Identifiable {
 
     // MARK: - Connecting
 
-    /// Tries Bonjour and every known address at once; the first Mac that answers wins.
+    /// Tries Bonjour and every known address at once, and the relay a moment later (on the same
+    /// Wi-Fi a direct connection answers first); the first Mac that answers wins.
     private static func race(mac: PairedMac, hello: ClientHello) async throws -> (SecureChannel, ServerHello) {
         let identity = PhoneIdentity.key
         let port = NWEndpoint.Port(rawValue: mac.port) ?? NWEndpoint.Port(rawValue: RemoteProtocol.defaultPort)!
@@ -243,8 +249,20 @@ final class MacConnection: ObservableObject, Identifiable {
             endpoints.append { .hostPort(host: NWEndpoint.Host(host), port: port) }
         }
 
+        let relay = mac.relay
         return try await withCheckedThrowingContinuation { continuation in
-            let race = Race(attempts: endpoints.count, continuation: continuation)
+            let race = Race(attempts: endpoints.count + (relay == nil ? 0 : 1), continuation: continuation)
+            if let relay {
+                Task.detached {
+                    try? await Task.sleep(for: .milliseconds(1200))
+                    guard !race.decided else { return race.miss() }
+                    do {
+                        race.win(try await SecureChannel.connect(relay: relay, identity: identity, macKey: mac.key, hello: hello))
+                    } catch {
+                        race.fail(error)
+                    }
+                }
+            }
             for endpoint in endpoints {
                 Task.detached {
                     guard let target = await endpoint() else { return race.miss() }
@@ -284,6 +302,12 @@ private final class Race: @unchecked Sendable {
     init(attempts: Int, continuation: CheckedContinuation<(SecureChannel, ServerHello), Error>) {
         pending = attempts
         self.continuation = continuation
+    }
+
+    var decided: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return continuation == nil
     }
 
     func win(_ pair: (SecureChannel, ServerHello)) {

@@ -13,6 +13,8 @@ struct RemoteDevice: Codable, Identifiable, Equatable {
     var name: String
     var pairedAt: Date
     var lastSeenAt: Date?
+    /// Lets this phone knock on the relay room; dropped with the device.
+    var relayToken: String?
 }
 
 /// Lets paired iPhones (Arcty Remote) see the agents and answer them. See docs/remote/PLAN.md.
@@ -37,11 +39,19 @@ final class RemoteServer: ObservableObject {
     /// Shown as a QR code while pairing; single use.
     @Published private(set) var pairing: PairingLink?
     @Published private(set) var pairingExpiresAt: Date?
+    @Published private(set) var relayStatus: RemoteRelayLink.Status = .off
+
+    /// Arcty's own relay (relay/ in the repo). Settings › iPhone can point to another one.
+    static let defaultRelayURL = "https://arcty-relay.dogxis-account.workers.dev"
 
     let macID: String
     let macName: String
     private let identity: Noise.PrivateKey
     private var listener: NWListener?
+    private var running = false
+    private var relay: RemoteRelayLink!
+    /// Lets the phone scanning the current pairing code in through the relay.
+    private var pairingToken: String?
     private var peers: [ObjectIdentifier: Peer] = [:]
     private var lastState: RemoteState?
     private var statePushPending = false
@@ -75,6 +85,11 @@ final class RemoteServer: ObservableObject {
         let name = (SCDynamicStoreCopyComputerName(nil, nil) as String?) ?? "Mac"
         macName = AppProfile.name.map { "\(name) (\($0))" } ?? name
         devices = Self.load([RemoteDevice].self, from: "devices.json") ?? []
+        relay = RemoteRelayLink(secret: Self.loadRelaySecret(), onStatus: { status in
+            RemoteServer.shared.relayStatus = status
+        }, onIncoming: { connection in
+            RemoteServer.shared.accept(connection)
+        })
     }
 
     /// Follows Settings › iPhone. Call once at launch.
@@ -83,6 +98,14 @@ final class RemoteServer: ObservableObject {
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] on in on ? self?.start() : self?.stop() }
+            .store(in: &cancellables)
+
+        let settings = ArctySettings.shared
+        settings.$remoteRelayEnabled.removeDuplicates().map { _ in () }
+            .merge(with: settings.$remoteRelayURL.removeDuplicates().map { _ in () })
+            .dropFirst(2)
+            .debounce(for: .milliseconds(600), scheduler: DispatchQueue.main)
+            .sink { [weak self] in self?.updateRelay() }
             .store(in: &cancellables)
 
         WorkspaceStore.shared.$state
@@ -95,6 +118,8 @@ final class RemoteServer: ObservableObject {
 
     private func start() {
         guard listener == nil else { return }
+        running = true
+        updateRelay()
         status = .starting
         do {
             let params = SecureChannel.parameters()
@@ -122,6 +147,8 @@ final class RemoteServer: ObservableObject {
     }
 
     private func stop() {
+        running = false
+        relay.stop()
         listener?.cancel()
         listener = nil
         for peer in peers.values { peer.channel.close() }
@@ -144,13 +171,13 @@ final class RemoteServer: ObservableObject {
         }
     }
 
+    /// A phone on the same network (listener) or through the relay: same handshake either way.
     private func accept(_ connection: NWConnection) {
-        let reply = ServerHello(macID: macID, macName: macName, appVersion: Self.appVersion)
         SecureChannel.accept(connection, identity: identity, authorize: { key, hello, answer in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    let ok = RemoteServer.shared.authorize(phoneKey: key, hello: hello)
-                    answer(ok ? reply : nil)
+                    let server = RemoteServer.shared
+                    answer(server.authorize(phoneKey: key, hello: hello) ? server.serverHello(for: key) : nil)
                 }
             }
         }, completion: { result in
@@ -161,26 +188,87 @@ final class RemoteServer: ObservableObject {
         })
     }
 
+    /// Tells a connecting phone where else to find this Mac: current addresses, and its own
+    /// relay token (nil when the relay is off, so the phone stops trying it).
+    private func serverHello(for phoneKey: Data) -> ServerHello {
+        let token = devices.first { $0.id == phoneKey.base64URLEncoded }?.relayToken
+        return ServerHello(macID: macID, macName: macName, appVersion: Self.appVersion, hosts: Self.reachableHosts(),
+                           relay: token.flatMap(relayAddress(token:)))
+    }
+
+    // MARK: - Relay
+
+    private var relayURL: String {
+        let custom = ArctySettings.shared.remoteRelayURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        return custom.isEmpty ? Self.defaultRelayURL : custom
+    }
+
+    private var relayWanted: Bool {
+        running && ArctySettings.shared.remoteRelayEnabled && !relayURL.isEmpty
+    }
+
+    private func relayAddress(token: String) -> RelayAddress? {
+        relayWanted ? RelayAddress(url: relayURL, room: relay.room, token: token) : nil
+    }
+
+    private func updateRelay() {
+        guard relayWanted else { return relay.stop() }
+        // Phones paired before the relay existed get a token now, and learn it when they next
+        // connect on the same Wi-Fi.
+        var changed = false
+        for i in devices.indices where devices[i].relayToken == nil {
+            devices[i].relayToken = Relay.makeSecret()
+            changed = true
+        }
+        if changed { save(devices, to: "devices.json") }
+        updateAllowed()
+        relay.start(url: relayURL)
+    }
+
+    private func updateAllowed() {
+        relay.setAllowed((devices.compactMap(\.relayToken) + [pairingToken].compactMap { $0 }).map(Relay.tokenHash))
+    }
+
+    /// The Mac's relay secret: the room is derived from it, and only its holder can open it.
+    private static func loadRelaySecret() -> String {
+        struct Stored: Codable { var secret: String }
+        if let stored = load(Stored.self, from: "relay.json"), stored.secret.count == 64 { return stored.secret }
+        let secret = Relay.makeSecret()
+        if let data = try? JSONEncoder().encode(Stored(secret: secret)) {
+            let url = directory.appendingPathComponent("relay.json")
+            FileManager.default.createFile(atPath: url.path, contents: data, attributes: [.posixPermissions: 0o600])
+        }
+        return secret
+    }
+
     // MARK: - Pairing & devices
 
     /// Shows a fresh one-time code for the next phone.
     func beginPairing() {
         failedPairingAttempts = 0
+        pairingToken = relayWanted ? Relay.makeSecret() : nil
         pairing = PairingLink(
             macID: macID, macName: macName, macKey: identity.publicKey.rawRepresentation,
-            code: PairingLink.makeCode(), port: Self.port, hosts: Self.reachableHosts()
+            code: PairingLink.makeCode(), port: Self.port, hosts: Self.reachableHosts(),
+            relay: pairingToken.flatMap(relayAddress(token:))
         )
+        updateAllowed()
         pairingExpiresAt = Date().addingTimeInterval(Self.pairingLifetime)
     }
 
     func endPairing() {
         pairing = nil
         pairingExpiresAt = nil
+        if pairingToken != nil {
+            pairingToken = nil
+            updateAllowed()
+        }
     }
 
     func removeDevice(_ id: String) {
         devices.removeAll { $0.id == id }
         save(devices, to: "devices.json")
+        updateAllowed()
         for (key, peer) in peers where peer.deviceID == id {
             peer.channel.close()
             peers[key] = nil
@@ -189,7 +277,7 @@ final class RemoteServer: ObservableObject {
     }
 
     private func authorize(phoneKey: Data, hello: ClientHello) -> Bool {
-        guard listener != nil else { return false }
+        guard running else { return false }
         let id = phoneKey.base64URLEncoded
         if let index = devices.firstIndex(where: { $0.id == id }) {
             devices[index].name = hello.deviceName
@@ -205,7 +293,7 @@ final class RemoteServer: ObservableObject {
             if failedPairingAttempts >= 5 { endPairing() }
             return false
         }
-        devices.append(RemoteDevice(id: id, name: hello.deviceName, pairedAt: Date(), lastSeenAt: Date()))
+        devices.append(RemoteDevice(id: id, name: hello.deviceName, pairedAt: Date(), lastSeenAt: Date(), relayToken: Relay.makeSecret()))
         save(devices, to: "devices.json")
         endPairing() // single use
         return true
@@ -216,7 +304,7 @@ final class RemoteServer: ObservableObject {
     private func connected(_ channel: SecureChannel) {
         let deviceID = channel.remoteStatic.base64URLEncoded
         // Removed while the handshake was in flight, or the server was turned off.
-        guard listener != nil, devices.contains(where: { $0.id == deviceID }) else {
+        guard running, devices.contains(where: { $0.id == deviceID }) else {
             channel.close()
             return
         }
@@ -455,6 +543,12 @@ final class RemoteServer: ObservableObject {
         try? data.write(to: Self.directory.appendingPathComponent(name), options: .atomic)
     }
 
+    /// Tailscale's CGNAT range, 100.64.0.0/10.
+    static func isTailnet(_ ip: String) -> Bool {
+        let octets = ip.split(separator: ".").compactMap { Int($0) }
+        return octets.count == 4 && octets[0] == 100 && (64...127).contains(octets[1])
+    }
+
     /// Addresses a phone can try when Bonjour doesn't find the Mac: LAN and Tailscale IPv4
     /// addresses, then the .local name.
     static func reachableHosts() -> [String] {
@@ -474,8 +568,8 @@ final class RemoteServer: ObservableObject {
                   octets[0] != 169, // link-local
                   !(octets[0] == 198 && (18...19).contains(octets[1])) // proxy tools' virtual TUN (fake-IP)
             else { continue }
-            if octets[0] == 100, (64...127).contains(octets[1]) {
-                tailnet.append(ip) // Tailscale CGNAT range
+            if isTailnet(ip) {
+                tailnet.append(ip)
             } else {
                 lan.append(ip)
             }
