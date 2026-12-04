@@ -899,6 +899,16 @@ public final class MainWindowController: NSWindowController {
         if step == "split" { splitHorizontal() }
         if step == "sidebar" { toggleSidebar() }
         if step == "omnibar" { toggleOmnibar(initialQuery: "") }
+        // size=<w>x<h> sets the window's content size (points) for screenshots. The window frame
+        // autosave is shared with the everyday Arcty, so it is switched off first.
+        if step.hasPrefix("size="), let window {
+            let wh = step.dropFirst("size=".count).split(separator: "x").compactMap { Double($0) }
+            if wh.count == 2 {
+                window.setFrameAutosaveName("")
+                window.setContentSize(NSSize(width: wh[0], height: wh[1]))
+                layoutZones()
+            }
+        }
         // snapshot=<png> draws the main window, settingsshot=<png> the Settings window, through
         // the app itself: no screen-recording permission needed.
         let shot: (prefix: String, window: NSWindow?)? = step.hasPrefix("snapshot=") ? ("snapshot=", window)
