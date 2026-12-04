@@ -354,9 +354,8 @@ public final class MainWindowController: NSWindowController {
             }
             .store(in: &cancellables)
 
-        ArctySettings.shared.$terminalPadding
-            .dropFirst()
-            .removeDuplicates()
+        ArctySettings.shared.$terminalPadding.dropFirst().removeDuplicates().map { _ in () }
+            .merge(with: ArctySettings.shared.$terminalTheme.dropFirst().removeDuplicates().map { _ in () })
             .receive(on: DispatchQueue.main)
             .sink { _ in GhosttyRuntime.shared.reloadConfig() }
             .store(in: &cancellables)
@@ -900,11 +899,14 @@ public final class MainWindowController: NSWindowController {
         if step == "split" { splitHorizontal() }
         if step == "sidebar" { toggleSidebar() }
         if step == "omnibar" { toggleOmnibar(initialQuery: "") }
-        if step.hasPrefix("snapshot="), let view = window?.contentView,
-           let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
-            // The window drawn by the app itself: no screen-recording permission needed.
+        // snapshot=<png> draws the main window, settingsshot=<png> the Settings window, through
+        // the app itself: no screen-recording permission needed.
+        let shot: (prefix: String, window: NSWindow?)? = step.hasPrefix("snapshot=") ? ("snapshot=", window)
+            : step.hasPrefix("settingsshot=") ? ("settingsshot=", SettingsWindowController.shared.window)
+            : nil
+        if let shot, let view = shot.window?.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
             view.cacheDisplay(in: view.bounds, to: rep)
-            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: String(step.dropFirst("snapshot=".count))))
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: String(step.dropFirst(shot.prefix.count))))
         }
         if step.hasPrefix("spaces=") {
             for name in step.dropFirst("spaces=".count).split(separator: "+") { store.createSpace(name: String(name)) }

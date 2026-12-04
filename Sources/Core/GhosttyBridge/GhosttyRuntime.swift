@@ -161,13 +161,43 @@ public final class GhosttyRuntime {
     /// images reach the pane edges.
     private static func arctyDefaults() -> String {
         let (x, y) = ArctySettings.shared.terminalPadding.xy
-        return """
+        var text = """
         # Written by Arcty (Settings › Terminal). Override any of these in your own Ghostty config.
         window-padding-x = \(x)
         window-padding-y = \(y)
         window-padding-balance = true
         window-padding-color = extend
         """
+        let theme = ArctySettings.shared.terminalTheme
+        if availableThemes().contains(theme) { text += "\ntheme = \(theme)" }
+        return text
+    }
+
+    /// Theme names bundled with Arcty (Ghostty's themes folder).
+    public static func availableThemes() -> [String] {
+        guard let res = ProcessInfo.processInfo.environment["GHOSTTY_RESOURCES_DIR"],
+              let names = try? FileManager.default.contentsOfDirectory(atPath: res + "/themes") else { return [] }
+        return names.filter { !$0.hasPrefix(".") }.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    /// The theme set by the user's own Ghostty config, if any: it wins over Arcty's choice.
+    public static func userConfigTheme() -> String? {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let xdg = ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"].flatMap { $0.isEmpty ? nil : $0 } ?? home + "/.config"
+        let dirs = [xdg + "/ghostty", home + "/Library/Application Support/com.mitchellh.ghostty"]
+        var theme: String?
+        for dir in dirs {
+            for name in ["config", "config.ghostty"] {
+                guard let text = try? String(contentsOfFile: dir + "/" + name, encoding: .utf8) else { continue }
+                for line in text.split(whereSeparator: \.isNewline) {
+                    let parts = line.split(separator: "=", maxSplits: 1)
+                    guard parts.count == 2, parts[0].trimmingCharacters(in: .whitespaces) == "theme" else { continue }
+                    let value = parts[1].trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+                    theme = value.isEmpty ? nil : value
+                }
+            }
+        }
+        return theme
     }
 
     private static func makeConfig() -> ghostty_config_t? {

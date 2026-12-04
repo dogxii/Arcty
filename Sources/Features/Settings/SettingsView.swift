@@ -359,9 +359,23 @@ private struct NotificationsPane: View {
 
 private struct TerminalPane: View {
     @ObservedObject var settings: ArctySettings
+    @State private var themes: [String] = []
+    @State private var configTheme: String?
 
     var body: some View {
         Form {
+            Section {
+                Picker("Theme", selection: $settings.terminalTheme) {
+                    ForEach(themes, id: \.self) { name in
+                        Text(name == ArctySettings.defaultTerminalTheme ? "\(name) (Default)" : name).tag(name)
+                    }
+                }
+                .disabled(configTheme != nil)
+            } footer: {
+                if let configTheme {
+                    Footnote("Your Ghostty config sets theme = \(configTheme), which wins over this.")
+                }
+            }
             Section {
                 Picker("Padding", selection: $settings.terminalPadding) {
                     ForEach(ArctySettings.Padding.allCases) { Text($0.title).tag($0) }
@@ -373,16 +387,23 @@ private struct TerminalPane: View {
             Section {
                 LabeledContent {
                     HStack(spacing: DS.Space.md) {
-                        Button("Reload") { GhosttyRuntime.shared.reloadConfig() }
+                        Button("Reload") {
+                            GhosttyRuntime.shared.reloadConfig()
+                            configTheme = GhosttyRuntime.userConfigTheme()
+                        }
                         Button("Open Config…") { GhosttyRuntime.shared.openConfigFile() }
                     }
                 } label: {
                     Text("Ghostty config")
-                    Text("Fonts, colors, cursor and key bindings come from your Ghostty config, shared with Ghostty.app.")
+                    Text("Fonts, colors, cursor and key bindings come from your Ghostty config, shared with Ghostty.app. Anything set there wins over the settings above.")
                 }
             }
         }
         .formStyle(.grouped)
+        .onAppear {
+            if themes.isEmpty { themes = GhosttyRuntime.availableThemes() }
+            configTheme = GhosttyRuntime.userConfigTheme()
+        }
     }
 }
 
