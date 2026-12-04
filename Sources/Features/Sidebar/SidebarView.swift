@@ -130,27 +130,25 @@ public struct SidebarView: View {
 
     // MARK: - Pieces
 
-    /// Spaces across the top, by name, never scrolling sideways. While they all fit, "+" makes a
-    /// new one. When they don't, as many as fit stay (the current one and its neighbours, so
-    /// the strip keeps its order) and "+" opens a menu of every space with New Space at the
-    /// bottom.
+    /// Spaces across the top, scrolling sideways when there are more than fit. "+" makes a new
+    /// space while they all fit; once some are scrolled out of sight it opens a menu of every
+    /// space (the current one checked) with New Space at the bottom.
     private func spacesStrip(palette p: ThemeEngine.Palette) -> some View {
-        let others = max(0, store.state.spaces.count - 1)
-        return ViewThatFits(in: .horizontal) {
-            ForEach(Array(stride(from: others, through: 0, by: -1)), id: \.self) { shown in
-                HStack(spacing: DS.Space.xs) {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: DS.Space.xs) {
+                HStack(spacing: DS.Space.xxs) {
+                    ForEach(store.state.spaces) { space in spacePill(space, palette: p) }
+                }
+                Spacer(minLength: 0)
+                newSpaceButton(palette: p)
+            }
+            HStack(spacing: DS.Space.xs) {
+                ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: DS.Space.xxs) {
-                        ForEach(spacesAround(keeping: shown)) { space in
-                            spacePill(space, palette: p, compact: shown < others)
-                        }
-                    }
-                    Spacer(minLength: 0)
-                    if shown == others {
-                        newSpaceButton(palette: p)
-                    } else {
-                        spacesMenu(palette: p)
+                        ForEach(store.state.spaces) { space in spacePill(space, palette: p) }
                     }
                 }
+                spacesMenu(palette: p)
             }
         }
         // Top flush with the terminal card; "+" in the rows' trailing column.
@@ -159,22 +157,11 @@ public struct SidebarView: View {
         .padding(.bottom, DS.Space.md)
     }
 
-    /// The current space and the `count` others nearest to it, in strip order.
-    private func spacesAround(keeping count: Int) -> [Space] {
-        let spaces = store.state.spaces
-        guard let current = spaces.firstIndex(where: { $0.id == store.state.activeSpaceID }) else { return Array(spaces.prefix(count + 1)) }
-        let nearest = spaces.indices.filter { $0 != current }
-            .sorted { abs($0 - current) != abs($1 - current) ? abs($0 - current) < abs($1 - current) : $0 < $1 }
-            .prefix(count)
-        return (Array(nearest) + [current]).sorted().map { spaces[$0] }
-    }
-
     private func spaceColor(_ space: Space, _ p: ThemeEngine.Palette) -> Color {
         (NSColor(hex: space.accentHex) ?? p.accent).swiftUIColor
     }
 
-    /// `compact` when not every space fits: tighter, a long name cut short, so more fit.
-    private func spacePill(_ space: Space, palette p: ThemeEngine.Palette, compact: Bool = false) -> some View {
+    private func spacePill(_ space: Space, palette p: ThemeEngine.Palette) -> some View {
         let isSelected = space.id == store.state.activeSpaceID
         return Button {
             withAnimation(DS.spring) { store.selectSpace(space.id) }
@@ -185,12 +172,12 @@ public struct SidebarView: View {
                     .fill(spaceColor(space, p))
                     .frame(width: 8, height: 8)
                     .shadow(color: spaceColor(space, p).opacity(isSelected ? 0.6 : 0), radius: 3)
-                Text(compact ? Self.short(space.name) : space.name)
+                Text(space.name)
                     .font(DS.ui(DS.Text.body, isSelected ? .semibold : .medium))
                     .lineLimit(1)
             }
             .foregroundColor(isSelected ? p.textPrimary.swiftUIColor : p.textSecondary.swiftUIColor)
-            .padding(.horizontal, compact ? DS.Space.lg : DS.Space.xl)
+            .padding(.horizontal, DS.Space.xl)
             .frame(height: DS.Sidebar.sectionHeaderHeight)
             .background {
                 if isSelected {
@@ -205,19 +192,6 @@ public struct SidebarView: View {
         .contextMenu { spaceActions(space) }
     }
 
-    /// A name cut to about 14 Latin letters (a CJK character counts twice), for compact pills:
-    /// a short name keeps its own width.
-    private static func short(_ name: String) -> String {
-        var width = 0
-        var out = ""
-        for ch in name {
-            width += ch.unicodeScalars.contains { $0.value >= 0x1100 } ? 2 : 1
-            if width > 14 { return out + "…" }
-            out.append(ch)
-        }
-        return out
-    }
-
     private func newSpaceButton(palette p: ThemeEngine.Palette) -> some View {
         Button(action: onCreateSpace) {
             Image(systemName: "plus")
@@ -229,8 +203,8 @@ public struct SidebarView: View {
         .accessibilityLabel("New Space from Folder")
     }
 
-    /// "+" when not every space fits: the same button, opening a menu of every space by name
-    /// (the current one checked), then New Space.
+    /// "+" when some spaces are scrolled out of sight: the same button, opening a menu of every
+    /// space by name (the current one checked), then New Space.
     private func spacesMenu(palette p: ThemeEngine.Palette) -> some View {
         Button {
             SpacesMenu.show(
