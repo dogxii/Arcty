@@ -42,7 +42,7 @@ final class RemoteServer: ObservableObject {
     @Published private(set) var relayStatus: RemoteRelayLink.Status = .off
 
     /// Arcty's own relay (relay/ in the repo). Settings › iPhone can point to another one.
-    static let defaultRelayURL = ""
+    static let defaultRelayURL = "https://arcty-relay.dogxis-account.workers.dev"
 
     let macID: String
     let macName: String
