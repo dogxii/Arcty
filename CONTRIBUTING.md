@@ -33,6 +33,8 @@ open build/Arcty.app
 ./scripts/package_dmg.sh             # build/Arcty-arm64.dmg
 ```
 
+To release, bump `VERSION` and `BUILD` at the top of `scripts/bundle_app.sh` and tag the release `v<VERSION>`. Arcty compares its `VERSION` with the release tags on GitHub to tell people about updates.
+
 ## Develop without touching your everyday Arcty
 
 `ARCTY_PROFILE=<name>` keeps state in `~/Library/Application Support/Arcty-<name>` and zmx sessions in `arcty<name>-*`, separate from the Arcty you use every day:

@@ -3,6 +3,10 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_NAME="Arcty"
+# The release tag without its "v". Bump VERSION and BUILD for each release: Arcty compares
+# VERSION with the tags on GitHub to tell people about updates.
+VERSION="0.1.0-alpha.3"
+BUILD="3"
 BUILD_CONFIG="${1:-debug}"
 APP_BUNDLE="$ROOT_DIR/build/${APP_NAME}.app"
 
@@ -53,7 +57,7 @@ else
     echo "warning: zmx not found; Arcty.app will have no session persistence. Run ./scripts/bootstrap.sh." >&2
 fi
 
-cat > "$APP_BUNDLE/Contents/Info.plist" << 'EOF'
+cat > "$APP_BUNDLE/Contents/Info.plist" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -73,9 +77,11 @@ cat > "$APP_BUNDLE/Contents/Info.plist" << 'EOF'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.1.0</string>
+    <string>${VERSION%%-*}</string>
     <key>CFBundleVersion</key>
-    <string>3</string>
+    <string>${BUILD}</string>
+    <key>ArctyVersion</key>
+    <string>${VERSION}</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>NSHumanReadableCopyright</key>

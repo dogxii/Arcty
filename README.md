@@ -51,7 +51,9 @@ Works with Claude Code, Codex, Gemini CLI, opencode, Antigravity (`agy`), GitHub
    xattr -cr /Applications/Arcty.app
    ```
 
-Requires macOS 14 or later on Apple Silicon. Arcty doesn't update itself yet: to update, download the new release and replace the app. Your tabs and running sessions are kept.
+Requires macOS 14 or later on Apple Silicon.
+
+**Updating:** Arcty tells you when a new version is out (**Settings › General**, or **Arcty › Check for Updates…**). Download it and replace the app; your tabs and running sessions are kept.
 
 ## Getting started
 

@@ -46,6 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         TabSleepingController.shared.start()
         AgentProcessMonitor.shared.start()
         ConversationKeeper.start()
+        UpdateChecker.shared.start()
 
         // Notifications (agent waiting for input, OSC 9/777) only work inside a real .app bundle.
         if Bundle.main.bundlePath.hasSuffix(".app") {
@@ -189,8 +190,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let centered = NSMutableParagraphStyle()
         centered.alignment = .center
         credits.addAttribute(.paragraphStyle, value: centered, range: NSRange(location: 0, length: credits.length))
-        NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
+        var options: [NSApplication.AboutPanelOptionKey: Any] = [.credits: credits]
+        if let version = UpdateChecker.shared.current { options[.applicationVersion] = version.description }
+        NSApp.orderFrontStandardAboutPanel(options: options)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    @objc func checkForUpdates(_ sender: Any?) {
+        SettingsWindowController.shared.show(.general)
+        UpdateChecker.shared.check(userInitiated: true)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -239,9 +247,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        let paneID = response.notification.request.content.userInfo[AgentProcessMonitor.paneIDUserInfoKey] as? String
+        let userInfo = response.notification.request.content.userInfo
+        let paneID = userInfo[AgentProcessMonitor.paneIDUserInfoKey] as? String
+        let releasePage = (userInfo[UpdateChecker.releaseURLUserInfoKey] as? String).flatMap(URL.init(string:))
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
+                if let releasePage {
+                    NSWorkspace.shared.open(releasePage)
+                    return
+                }
                 NSApp.activate(ignoringOtherApps: true)
                 if let paneID {
                     self.mainWindowController?.revealPane(paneID)
@@ -295,6 +309,7 @@ enum MainMenuBuilder {
         servicesItem.submenu = services
         _ = submenu("Arcty", [
             item("About Arcty", #selector(AppDelegate.showAbout(_:)), target: NSApp.delegate),
+            item("Check for Updates…", #selector(AppDelegate.checkForUpdates(_:)), target: NSApp.delegate),
             .separator(),
             item("Settings…", #selector(MWC.showSettings(_:)), ",", target: c),
             .separator(),

@@ -180,8 +180,57 @@ private struct GeneralPane: View {
             } footer: {
                 Footnote("Closing a whole tab never asks: ⇧⌘T brings it back with its processes still running.")
             }
+            UpdatesSection(settings: settings)
         }
         .formStyle(.grouped)
+    }
+}
+
+private struct UpdatesSection: View {
+    @ObservedObject var settings: ArctySettings
+    @ObservedObject private var updates = UpdateChecker.shared
+
+    var body: some View {
+        Section {
+            Toggle("Check for updates automatically", isOn: $settings.checkForUpdates)
+            if case .available(let release) = updates.status {
+                LabeledContent {
+                    Button("Download…") { NSWorkspace.shared.open(release.page) }
+                } label: {
+                    Text("Arcty \(release.version) is available")
+                    if let current = updates.current { Text("You have \(current).") }
+                }
+            } else {
+                LabeledContent {
+                    Button("Check Now") { updates.check(userInitiated: true) }
+                        .disabled(updates.current == nil || updates.status == .checking)
+                } label: {
+                    Text(statusTitle)
+                    if let detail = statusDetail { Text(detail) }
+                }
+            }
+        } header: {
+            Text("Updates")
+        } footer: {
+            Footnote("Arcty only reads the list of releases on GitHub. To update, download the new version and replace the app: your tabs and running sessions are kept.")
+        }
+    }
+
+    private var statusTitle: String {
+        guard let current = updates.current else { return "Development build" }
+        switch updates.status {
+        case .checking: return "Checking…"
+        case .failed: return "Couldn't reach GitHub"
+        case .upToDate: return "Arcty \(current) is up to date"
+        default: return "Arcty \(current)"
+        }
+    }
+
+    private var statusDetail: String? {
+        guard updates.current != nil else { return "Builds from source don't check for updates." }
+        if updates.status == .failed { return "Check your connection and try again." }
+        guard let checked = updates.lastChecked else { return nil }
+        return "Last checked " + checked.formatted(.relative(presentation: .named))
     }
 }
 
@@ -451,9 +500,11 @@ private struct AdvancedPane: View {
 }
 
 private struct AboutPane: View {
+    @ObservedObject private var updates = UpdateChecker.shared
+
     private var version: String {
         let info = Bundle.main.infoDictionary
-        let short = info?["CFBundleShortVersionString"] as? String ?? "dev"
+        let short = updates.current?.description ?? info?["CFBundleShortVersionString"] as? String ?? "dev"
         let build = info?["CFBundleVersion"] as? String
         return build.map { "Version \(short) (\($0))" } ?? "Version \(short)"
     }
@@ -469,6 +520,10 @@ private struct AboutPane: View {
                 // App name under the icon: a one-off display size, deliberately off the UI ramp.
                 Text("Arcty").font(.system(size: 22, weight: .semibold))
                 Text(version).font(DS.ui(DS.Text.small)).foregroundStyle(.secondary).textSelection(.enabled)
+                if case .available(let release) = updates.status {
+                    Link("Arcty \(release.version) is available", destination: release.page)
+                        .font(DS.ui(DS.Text.small))
+                }
             }
             Text("A terminal for living with coding agents.")
                 .font(DS.ui(DS.Text.body))

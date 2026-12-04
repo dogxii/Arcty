@@ -56,6 +56,8 @@ public final class ArctySettings: ObservableObject {
     // General
     @Published public var newTabLocation: NewTabLocation { didSet { set(newTabLocation.rawValue, "newTabLocation") } }
     @Published public var confirmClosingBusyPane: Bool { didSet { set(confirmClosingBusyPane, "confirmClosingBusyPane") } }
+    /// Look for a newer release on GitHub about once a day.
+    @Published public var checkForUpdates: Bool { didSet { set(checkForUpdates, "checkForUpdates") } }
 
     // Appearance
     @Published public var spaceTint: TintStrength { didSet { set(spaceTint.rawValue, "spaceTint") } }
@@ -95,7 +97,8 @@ public final class ArctySettings: ObservableObject {
     /// Closed tabs keep their sessions alive this long for ⇧⌘T.
     @Published public var keepClosedTabsMinutes: Int { didSet { set(keepClosedTabsMinutes, "keepClosedTabsMinutes") } }
 
-    private let defaults: UserDefaults
+    /// This profile's UserDefaults (also holds non-setting state such as the last update check).
+    let defaults: UserDefaults
 
     private init() {
         let d = AppProfile.name.flatMap { UserDefaults(suiteName: "dev.arcty.terminal.\($0)") } ?? .standard
@@ -106,6 +109,7 @@ public final class ArctySettings: ObservableObject {
 
         newTabLocation = str("newTabLocation").flatMap(NewTabLocation.init) ?? .currentFolder
         confirmClosingBusyPane = bool("confirmClosingBusyPane", true)
+        checkForUpdates = bool("checkForUpdates", true)
         spaceTint = str("spaceTint").flatMap(TintStrength.init) ?? .subtle
         dimInactiveSplits = bool("dimInactiveSplits", true)
         showPaneHeaders = bool("showPaneHeaders", true)
@@ -136,6 +140,7 @@ public final class ArctySettings: ObservableObject {
         let fresh = ArctySettings(defaults: defaults)
         newTabLocation = fresh.newTabLocation
         confirmClosingBusyPane = fresh.confirmClosingBusyPane
+        checkForUpdates = fresh.checkForUpdates
         spaceTint = fresh.spaceTint
         dimInactiveSplits = fresh.dimInactiveSplits
         showPaneHeaders = fresh.showPaneHeaders
@@ -171,6 +176,7 @@ public final class ArctySettings: ObservableObject {
             case "showPaneHeaders": showPaneHeaders = v == "true"
             case "nameTabsByTopic": nameTabsByTopic = v == "true"
             case "dockBadge": dockBadge = v == "true"
+            case "checkForUpdates": checkForUpdates = v == "true"
             case "remoteEnabled": remoteEnabled = v == "true"
             case "remoteRelayEnabled": remoteRelayEnabled = v == "true"
             case "remoteRelayURL": remoteRelayURL = v
@@ -185,6 +191,7 @@ public final class ArctySettings: ObservableObject {
         self.defaults = defaults
         newTabLocation = .currentFolder
         confirmClosingBusyPane = true
+        checkForUpdates = true
         spaceTint = .normal
         dimInactiveSplits = true
         showPaneHeaders = true
