@@ -41,6 +41,8 @@ xattr -cr /Applications/Arcty.app
   - Know when they need you: each agent is *working*, *needs you* or *done*. Claude Code's title mark updates this instantly; other CLIs are read from their screen. Agents that finish or ask for approval out of sight get a sidebar mark, a Dock badge and a notification that jumps to the pane — `Cmd+J` cycles through them.
   - Native **Git Worktree** aggregation in the Sidebar & Omnibar — 1-click switch, split beside, create sibling worktree branches, and safely remove merged worktrees.
   - Topbar `[● :port]` pills (left-click open in browser, right-click kill port process).
+  - **Send to Agent** (`Cmd+Shift+A`): select a failing test or an error in any pane and it lands in your agent's input, fenced and labelled with where it came from, not submitted, so you add your question. Files and Changes send `@path` the same way, to the agent even when a shell has focus.
+  - **Prompts** (`Cmd+P`, or `/` in the Omnibar): the tasks you describe again and again, as Markdown files in `<repo>/.arcty/prompts/` (shared with the project) or `~/.config/arcty/prompts/` (yours). Variables `{{diff}}`, `{{selection}}`, `{{file}}`, `{{branch}}`, `{{clipboard}}`, `{{input}}` are filled in when you use one; `agent:` and `worktree: true` in the front matter start it in a new agent tab or a fresh worktree. Enter sends to the open agent, `Cmd+Enter` starts a new one. Format: [docs/design/AGENT-PROMPTS.md](docs/design/AGENT-PROMPTS.md).
   - See what agents made: `Cmd`-click a path in the terminal and the Inspector's **Files** tab shows it — a file previewed under the tree, a folder of screenshots as a thumbnail grid. `↑` / `↓` flips through files, `Space` opens Quick Look.
 
 ## Keyboard Shortcuts
@@ -56,7 +58,9 @@ xattr -cr /Applications/Arcty.app
 | `Cmd+F` / `Cmd+G` / `Cmd+Shift+G` | Find in terminal / Next / Previous match |
 | `Cmd+Shift+[` / `Cmd+Shift+]` / `Cmd+1..9` | Switch Tabs |
 | `Ctrl+Cmd+Up` / `Ctrl+Cmd+Down` | Previous / Next Space |
-| `Cmd+L` | Omnibar: tabs (also by agent topic), commands (`>`), paths, blueprints, worktrees |
+| `Cmd+L` | Omnibar: tabs (also by agent topic), prompts (`/`), commands (`>`), paths, blueprints, worktrees |
+| `Cmd+P` | Prompts |
+| `Cmd+Shift+A` | Send the terminal selection to the agent |
 | `Cmd+B` / `Cmd+\` | Show or Hide Sidebar / Inspector |
 | `Cmd+,` / `Cmd+Shift+,` | Settings / Reload Ghostty Config |
 | `Cmd+Click` | Open a URL in the browser; show a file or folder in the Inspector's Files tab |

@@ -153,6 +153,10 @@ public enum GitWorktreeService {
         return nil
     }
 
+    public static func branchExists(_ branch: String, repoRoot: String) -> Bool {
+        runGit(["show-ref", "--verify", "--quiet", "refs/heads/\(branch)"], cwd: repoRoot) != nil
+    }
+
     private static func runGit(_ args: [String], cwd: String) -> String? {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/usr/bin/git")

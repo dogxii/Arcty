@@ -4,7 +4,7 @@ import SwiftUI
 public enum OmnibarCommand: String, CaseIterable, Identifiable, Sendable {
     case newTab, newSpace, newWorktree, splitRight, splitDown, closePane, reopenClosedTab, renameTab, renamePane, jumpToAttention
     case saveBlueprint, toggleSidebar, toggleInspector
-    case settings, biggerText, smallerText, resetText, openConfig, reloadConfig
+    case settings, biggerText, smallerText, resetText, openConfig, reloadConfig, editPrompts
 
     public var id: String { rawValue }
 
@@ -38,6 +38,7 @@ public enum OmnibarCommand: String, CaseIterable, Identifiable, Sendable {
         case .resetText: return "Actual Size"
         case .openConfig: return "Open Ghostty Config…"
         case .reloadConfig: return "Reload Ghostty Config"
+        case .editPrompts: return "Edit Prompts…"
         }
     }
 
@@ -62,6 +63,7 @@ public enum OmnibarCommand: String, CaseIterable, Identifiable, Sendable {
         case .resetText: return "textformat.size"
         case .openConfig: return "doc.text"
         case .reloadConfig: return "arrow.clockwise"
+        case .editPrompts: return "text.bubble"
         }
     }
 
@@ -85,7 +87,7 @@ public enum OmnibarCommand: String, CaseIterable, Identifiable, Sendable {
         case .openConfig: return nil
         case .reloadConfig: return "⇧⌘,"
         case .newWorktree: return "⌥⌘N"
-        case .saveBlueprint: return nil
+        case .saveBlueprint, .editPrompts: return nil
         }
     }
 
@@ -107,6 +109,7 @@ public enum OmnibarCommand: String, CaseIterable, Identifiable, Sendable {
         case .settings: return "preferences options configure notifications agents padding tint"
         case .openConfig, .reloadConfig: return "settings preferences theme font ghostty"
         case .toggleSidebar: return "tabs toggle show hide"
+        case .editPrompts: return "prompt prompts template preset snippet folder"
         }
     }
 }
@@ -126,20 +129,29 @@ public struct OmnibarView: View {
     @FocusState private var isFocused: Bool
 
     @ObservedObject private var launcher = AgentLauncher.shared
+    /// Prompt files for the focused pane's project and yours, read as the palette opens.
+    @State private var prompts: [AgentPrompt] = []
+    /// A prompt waiting for its `{{input}}`: the field asks for it instead of searching.
+    @State private var pendingPrompt: AgentPrompt?
+    @State private var pendingNewTab = false
+    @State private var promptInput = ""
     public var onCommand: (OmnibarCommand) -> Void
+    var onRunPrompt: (AgentPrompt, String?, Bool) -> Void
     public var onDismiss: () -> Void
 
-    public init(
+    init(
         store: WorkspaceStore = .shared,
         theme: ThemeEngine = .shared,
         initialQuery: String = "",
         onCommand: @escaping (OmnibarCommand) -> Void,
+        onRunPrompt: @escaping (AgentPrompt, String?, Bool) -> Void,
         onDismiss: @escaping () -> Void
     ) {
         self._query = State(initialValue: initialQuery)
         self.store = store
         self.theme = theme
         self.onCommand = onCommand
+        self.onRunPrompt = onRunPrompt
         self.onDismiss = onDismiss
     }
 
@@ -151,9 +163,11 @@ public struct OmnibarView: View {
         case worktree(GitWorktreeInfo)
         case launchAgent(AgentCLI)
         case space(Space)
+        case prompt(AgentPrompt)
 
         var id: String {
             switch self {
+            case .prompt(let p): return "prompt:\(p.id)"
             case .space(let s): return "space:\(s.id)"
             case .launchAgent(let a): return "agent:\(a.rawValue)"
             case .openDirectory(let p): return "dir:\(p)"
@@ -173,6 +187,18 @@ public struct OmnibarView: View {
         if trimmed.hasPrefix(">") {
             let q = String(trimmed.dropFirst()).trimmingCharacters(in: .whitespaces)
             return rankedCommands(q).map { .command($0) }
+        }
+        // A leading "/" lists prompts, like an agent's slash commands; folders at the root that
+        // match ("/Us") follow them, and a second "/" means it's a path after all.
+        if Self.isPromptQuery(trimmed) {
+            let q = String(trimmed.dropFirst()).trimmingCharacters(in: .whitespaces)
+            let matches = prompts
+                .compactMap { p in FuzzyMatch.score(query: q, in: p.title, extra: p.summary).map { (p, $0) } }
+                .enumerated()
+                .sorted { $0.element.1 != $1.element.1 ? $0.element.1 > $1.element.1 : $0.offset < $1.offset }
+                .map { Entry.prompt($0.element.0) }
+            let folders = q.isEmpty ? [] : pathCompletions.map { Entry.openDirectory(path: $0) }
+            return matches + [.command(.editPrompts)] + folders
         }
 
         var scored: [(Entry, Int)] = []
@@ -239,6 +265,11 @@ public struct OmnibarView: View {
         }
 
         if !trimmed.isEmpty {
+            for prompt in prompts {
+                if let score = FuzzyMatch.score(query: trimmed, in: prompt.title, extra: "prompt " + prompt.summary) {
+                    scored.append((.prompt(prompt), score + 150))
+                }
+            }
             for agent in launcher.offered {
                 if let score = FuzzyMatch.score(query: trimmed, in: "New \(agent.displayName) Tab", extra: "\(agent.executable ?? "") agent start launch") {
                     scored.append((.launchAgent(agent), score + 250))
@@ -276,6 +307,10 @@ public struct OmnibarView: View {
             .compactMap { cmd in FuzzyMatch.score(query: q, in: cmd.title, extra: cmd.keywords).map { (cmd, $0) } }
             .sorted { $0.1 > $1.1 }
             .map(\.0)
+    }
+
+    private static func isPromptQuery(_ text: String) -> Bool {
+        text.hasPrefix("/") && !text.dropFirst().contains("/")
     }
 
     private static func looksLikePath(_ text: String) -> Bool {
@@ -331,18 +366,35 @@ public struct OmnibarView: View {
 
         VStack(spacing: 0) {
             HStack(spacing: DS.Space.md) {
-                Image(systemName: query.hasPrefix(">") ? "command" : "magnifyingglass")
+                Image(systemName: headerSymbol)
                     .font(.system(size: 14, weight: .medium))
                     .foregroundColor(p.textMuted.swiftUIColor)
                     // Same column as the row icons below.
                     .frame(width: 20)
-                TextField("Search tabs, agents, folders — or > for commands", text: $query)
+                Group {
+                    if let pendingPrompt {
+                        TextField(pendingPrompt.worktree ? "Describe the task — it names the branch too" : "Describe the task", text: $promptInput)
+                    } else {
+                        TextField("Search tabs, agents, folders — / for prompts, > for commands", text: $query)
+                    }
+                }
                     .textFieldStyle(.plain)
                     .font(DS.ui(DS.Text.title))
                     .foregroundColor(p.textPrimary.swiftUIColor)
                     .focused($isFocused)
                     .onSubmit {
-                        executeSelected(currentEntries)
+                        if pendingPrompt != nil { runPending(newTab: pendingNewTab) } else { executeSelected(currentEntries) }
+                    }
+                    // ⌘↩: a prompt in a new agent tab rather than the open agent.
+                    .onKeyPress(.return, phases: .down) { press in
+                        guard press.modifiers.contains(.command) else { return .ignored }
+                        if pendingPrompt != nil {
+                            runPending(newTab: true)
+                        } else if currentEntries.indices.contains(clampedSelection),
+                                  case .prompt = currentEntries[clampedSelection] {
+                            execute(currentEntries[clampedSelection], newTab: true)
+                        }
+                        return .handled
                     }
                     .onKeyPress(.upArrow) {
                         moveSelection(-1, count: currentEntries.count)
@@ -355,7 +407,15 @@ public struct OmnibarView: View {
                     .onKeyPress(.tab) {
                         completePath(currentEntries, selection: clampedSelection)
                     }
-                Button(action: onDismiss) {
+                Button {
+                    // esc backs out of a prompt's question before closing the palette.
+                    if pendingPrompt != nil {
+                        pendingPrompt = nil
+                        DispatchQueue.main.async { isFocused = true }
+                    } else {
+                        onDismiss()
+                    }
+                } label: {
                     KeyCap(text: "esc", palette: p)
                 }
                 .buttonStyle(.plain)
@@ -364,8 +424,23 @@ public struct OmnibarView: View {
             .padding(.horizontal, DS.Space.lg)
             .frame(height: 44)
 
+            if let pendingPrompt {
+                HStack(spacing: DS.Space.md) {
+                    Color.clear.frame(width: 20)
+                    Text(pendingPrompt.title)
+                        .font(DS.ui(DS.Text.body, .medium))
+                        .foregroundColor(p.textSecondary.swiftUIColor)
+                    Spacer(minLength: DS.Space.md)
+                    Text(destination(of: pendingPrompt, newTab: pendingNewTab))
+                        .font(DS.ui(DS.Text.small))
+                        .foregroundColor(p.textMuted.swiftUIColor)
+                }
+                .padding(.horizontal, DS.Space.lg)
+                .padding(.bottom, DS.Space.md)
+            }
+
             // Empty palette: start an agent in one click.
-            if query.isEmpty, !launcher.offered.isEmpty {
+            if pendingPrompt == nil, query.isEmpty, !launcher.offered.isEmpty {
                 HStack(spacing: DS.Space.sm) {
                     ForEach(launcher.offered.prefix(6), id: \.self) { agent in
                         AgentChip(agent: agent, palette: p) {
@@ -379,6 +454,7 @@ public struct OmnibarView: View {
                 .padding(.bottom, DS.Space.md)
             }
 
+            if pendingPrompt == nil {
             ScrollViewReader { proxy in
                 ScrollView(showsIndicators: false) {
                     LazyVStack(alignment: .leading, spacing: DS.Space.xxs) {
@@ -415,12 +491,24 @@ public struct OmnibarView: View {
             .onContinuousHover { phase in
                 if case .active = phase { hoverEnabled = true }
             }
+            }
 
             HStack(spacing: DS.Space.lg) {
-                hint("↑↓", "navigate", p)
-                hint("↵", "open", p)
-                if Self.looksLikePath(query) { hint("⇥", "complete", p) }
-                hint(">", "commands", p)
+                if pendingPrompt != nil {
+                    hint("↵", pendingNewTab || pendingPrompt?.opensTab == true ? "start" : "send", p)
+                    if !pendingNewTab, pendingPrompt?.opensTab == false { hint("⌘↵", "new agent tab", p) }
+                    hint("esc", "back", p)
+                } else {
+                    hint("↑↓", "navigate", p)
+                    hint("↵", "open", p)
+                    if currentEntries.indices.contains(clampedSelection), case .prompt = currentEntries[clampedSelection] {
+                        hint("⌘↵", "new agent tab", p)
+                    } else if Self.looksLikePath(query) && !Self.isPromptQuery(query) {
+                        hint("⇥", "complete", p)
+                    }
+                    hint("/", "prompts", p)
+                    hint(">", "commands", p)
+                }
                 Spacer()
             }
             .padding(.horizontal, DS.Space.lg)
@@ -452,9 +540,11 @@ public struct OmnibarView: View {
             let cwd = store.focusedTerminalPane()?.cwd ?? FileManager.default.homeDirectoryForCurrentUser.path
             DispatchQueue.global(qos: .userInitiated).async {
                 let list = GitWorktreeService.listWorktrees(for: cwd)
+                let found = PromptLibrary.load(repoRoot: GitWorktreeService.repoRoot(for: cwd))
                 DispatchQueue.main.async {
                     // Only worth listing when the repo actually has more than one worktree.
                     self.worktrees = list.count > 1 ? list : []
+                    self.prompts = found
                 }
             }
         }
@@ -594,6 +684,20 @@ public struct OmnibarView: View {
                 Spacer(minLength: DS.Space.md)
                 trailing("Switch to space", p, show: isSelected)
 
+            case .prompt(let prompt):
+                if let agent = prompt.agent {
+                    AgentGlyph(agent: agent, size: 18).frame(width: 20)
+                } else {
+                    icon("text.bubble", p.textSecondary, p)
+                }
+                Text(prompt.title)
+                    .font(DS.ui(DS.Text.body, .medium))
+                    .foregroundColor(p.textPrimary.swiftUIColor)
+                    .lineLimit(1)
+                detailText(prompt.summary, p)
+                Spacer(minLength: DS.Space.md)
+                trailing(destination(of: prompt, newTab: false), p, show: isSelected)
+
             case .worktree(let wt):
                 icon("arrow.triangle.branch", p.textSecondary, p)
                 Text(wt.branch)
@@ -639,16 +743,48 @@ public struct OmnibarView: View {
             .truncationMode(text.hasPrefix("/") || text.hasPrefix("~") ? .head : .tail)
     }
 
+    private var headerSymbol: String {
+        if pendingPrompt != nil || Self.isPromptQuery(query) { return "text.bubble" }
+        return query.hasPrefix(">") ? "command" : "magnifyingglass"
+    }
+
+    /// Where a prompt will go: "Send to Claude 2", "New Codex tab", "New Claude tab in a worktree".
+    private func destination(of prompt: AgentPrompt, newTab: Bool) -> String {
+        let target = store.agentTarget()
+        if !newTab, !prompt.opensTab, let target { return "Send to \(store.numberedName(of: target.id))" }
+        let name = (prompt.agent ?? target?.agentCLI ?? launcher.offered.first)?.displayName ?? "agent"
+        return prompt.worktree ? "New \(name) tab in a worktree" : "New \(name) tab"
+    }
+
+    private func runPending(newTab: Bool) {
+        guard let prompt = pendingPrompt else { return }
+        let input = promptInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !input.isEmpty else { NSSound.beep(); return }
+        onDismiss()
+        onRunPrompt(prompt, input, newTab)
+    }
+
     private func executeSelected(_ currentEntries: [Entry]) {
         guard !currentEntries.isEmpty else { return }
         let idx = min(max(0, selectedIndex), currentEntries.count - 1)
         execute(currentEntries[idx])
     }
 
-    private func execute(_ entry: Entry) {
+    private func execute(_ entry: Entry, newTab: Bool = false) {
+        // A prompt that needs a few words from you asks for them here first.
+        if case .prompt(let prompt) = entry, prompt.asksForInput {
+            pendingPrompt = prompt
+            pendingNewTab = newTab
+            promptInput = ""
+            // The question's field replaces the search field: focus it once it exists.
+            DispatchQueue.main.async { isFocused = true }
+            return
+        }
         // Dismiss first so commands that open sheets or move focus start from a clean state.
         onDismiss()
         switch entry {
+        case .prompt(let prompt):
+            onRunPrompt(prompt, nil, newTab)
         case .openDirectory(let dir):
             _ = store.createTab(cwd: dir, title: (dir as NSString).lastPathComponent)
         case .tab(let tab, _, _, _, _):

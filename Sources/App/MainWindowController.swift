@@ -353,7 +353,9 @@ public final class MainWindowController: NSWindowController {
                     theme: theme,
                     store: store,
                     onInjectReference: { [weak self] ref in
-                        self?.injectIntoFocusedPane(ref, submit: false)
+                        // To the agent, even when a shell pane has focus.
+                        guard let self, let pane = self.store.agentTarget() ?? self.store.focusedTerminalPane() else { return }
+                        self.deliver(ref, to: pane)
                     },
                     onClose: { [weak self] in
                         self?.toggleInspector()
@@ -832,6 +834,28 @@ public final class MainWindowController: NSWindowController {
         focusedSurfaceView()?.performBindingAction("start_search")
     }
 
+    /// Debug hook: one ARCTY_DEBUG_STEPS step (see AppDelegate.applyDebugHooks).
+    public func debugStep(_ step: String) {
+        FileHandle.standardError.write(Data("ARCTY_DEBUG_STEPS → \(step)\n".utf8))
+        if step == "split" { splitHorizontal() }
+        if step == "send" {
+            focusedSurfaceView()?.performBindingAction("select_all")
+            sendSelectionToAgent(nil)
+        }
+        if step.hasPrefix("prompt=") {
+            var rest = String(step.dropFirst("prompt=".count))
+            let newTab = rest.hasSuffix("!")
+            if newTab { rest.removeLast() }
+            let fields = rest.split(separator: "=", maxSplits: 1).map(String.init)
+            let cwd = store.focusedTerminalPane()?.cwd ?? NSHomeDirectory()
+            guard let prompt = PromptLibrary.load(repoRoot: GitWorktreeService.repoRoot(for: cwd)).first(where: { $0.id == fields.first }) else {
+                FileHandle.standardError.write(Data("ARCTY_DEBUG_STEPS: no prompt \(rest)\n".utf8))
+                return
+            }
+            runPrompt(prompt, input: fields.count > 1 ? fields[1] : nil, newTab: newTab)
+        }
+    }
+
     /// Debug hook: runs a search in the focused pane (see AppDelegate.applyDebugHooks).
     public func debugSearch(_ text: String) {
         focusedSurfaceView()?.performBindingAction("search:\(text)")
@@ -955,6 +979,9 @@ public final class MainWindowController: NSWindowController {
             onCommand: { [weak self] command in
                 self?.perform(command)
             },
+            onRunPrompt: { [weak self] prompt, input, newTab in
+                self?.runPrompt(prompt, input: input, newTab: newTab)
+            },
             onDismiss: { [weak self] in
                 guard let self, self.isOmnibarVisible else { return }
                 self.toggleOmnibar()
@@ -994,6 +1021,116 @@ public final class MainWindowController: NSWindowController {
         case .settings: showSettings()
         case .openConfig: openGhosttyConfig()
         case .reloadConfig: reloadGhosttyConfig()
+        case .editPrompts: NSWorkspace.shared.open(PromptLibrary.ensurePersonalFolder())
+        }
+    }
+
+    /// File › Prompts… (⌘P): the Omnibar listing prompts.
+    @objc public func showPrompts(_ sender: Any? = nil) {
+        if isOmnibarVisible { toggleOmnibar() }
+        toggleOmnibar(initialQuery: "/")
+    }
+
+    /// Fills a prompt's variables and sends it to the open agent (not submitted, so you see it
+    /// first), or starts a new agent tab with it, in a new worktree if the prompt asks for one.
+    func runPrompt(_ prompt: AgentPrompt, input: String?, newTab forceNewTab: Bool) {
+        let focused = store.focusedTerminalPane()
+        let cwd = focused?.cwd ?? NSHomeDirectory()
+        let target = store.agentTarget()
+        let opensTab = forceNewTab || prompt.opensTab || target == nil
+        guard let agent = prompt.agent ?? target?.agentCLI ?? AgentLauncher.shared.offered.first else {
+            NSSound.beep()
+            return
+        }
+        let gathered = PromptContext(
+            selection: focused.flatMap { TabSleepingController.shared.existingSurface(for: $0.id)?.selectionText() },
+            branch: focused?.gitBranch,
+            clipboard: NSPasteboard.general.string(forType: .string),
+            input: input
+        )
+        let selectedFile = store.selectedFileInFiles
+        let body = prompt.body
+        let wantsWorktree = prompt.worktree
+        let taskName = input?.isEmpty == false ? input! : prompt.title
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var context = gathered
+            let root = GitWorktreeService.repoRoot(for: cwd)
+            if body.contains("{{diff}}"), let root { context.diff = PromptLibrary.diff(repoRoot: root) }
+            if let selectedFile {
+                let base = (root ?? cwd).hasSuffix("/") ? (root ?? cwd) : (root ?? cwd) + "/"
+                context.file = selectedFile.path.hasPrefix(base) ? String(selectedFile.path.dropFirst(base.count)) : selectedFile.path
+            }
+            var launchDir = cwd
+            var failure: String?
+            if wantsWorktree {
+                if let root {
+                    switch Self.createTaskWorktree(repoRoot: root, task: taskName) {
+                    case .success(let path): launchDir = path
+                    case .failure(let error): failure = GitWorktreeService.friendlyReason(for: error) ?? error.localizedDescription
+                    }
+                } else {
+                    failure = "The focused pane isn't in a Git repository."
+                }
+            }
+            let text = PromptLibrary.expand(body, context)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    if let failure {
+                        let alert = NSAlert()
+                        alert.messageText = "Couldn't Create a Worktree for “\(prompt.title)”"
+                        alert.informativeText = failure
+                        if let window = self.window { alert.beginSheetModal(for: window) } else { alert.runModal() }
+                        return
+                    }
+                    if !opensTab, let target {
+                        self.deliver(text, to: target)
+                    } else {
+                        self.startAgent(agent, with: text, in: launchDir)
+                    }
+                }
+            }
+        }
+    }
+
+    /// A worktree next to the repo on a new branch named after the task ("fix-login-redirect",
+    /// "-2" if taken).
+    nonisolated private static func createTaskWorktree(repoRoot: String, task: String) -> Result<String, Error> {
+        let base = PromptLibrary.slug(task)
+        var branch = base
+        var n = 2
+        while GitWorktreeService.branchExists(branch, repoRoot: repoRoot)
+                || FileManager.default.fileExists(atPath: GitWorktreeService.defaultWorktreePath(repoRoot: repoRoot, branchName: branch)) {
+            branch = "\(base)-\(n)"
+            n += 1
+        }
+        return GitWorktreeService.createWorktree(repoDirectory: repoRoot, branchName: branch)
+    }
+
+    /// New tab running `agent` with `prompt` submitted. Agents whose prompt flag we don't know
+    /// get it pasted once they've had a moment to start.
+    private func startAgent(_ agent: AgentCLI, with prompt: String, in dir: String) {
+        guard var exe = agent.executable else { return }
+        // Dev profile: `ARCTY_DEBUG_AGENT_EXE=scripts/dev/bin/claude` runs the fake agent instead.
+        if AppProfile.name != nil, let fake = ProcessInfo.processInfo.environment["ARCTY_DEBUG_AGENT_EXE"], !fake.isEmpty {
+            exe = fake
+        }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("arcty-prompts", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent(UUID().uuidString + ".md")
+        // A leading "-" would read as an option to the agent's CLI.
+        let contents = prompt.hasPrefix("-") ? "\n" + prompt : prompt
+        if (try? contents.write(to: file, atomically: true, encoding: .utf8)) != nil,
+           let line = agent.launchLine(executable: exe, promptFile: file.path) {
+            store.createAgentTab(agent, cwd: dir, command: line)
+            return
+        }
+        guard let tab = store.createAgentTab(agent, cwd: dir, command: exe),
+              let paneID = tab.rootNode.allTerminalPaneIDs.first else { return }
+        let session = ZmxSessionManager.makeSessionName(paneID: paneID)
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 5) {
+            _ = ZmxSessionManager.shared.sendText(prompt, to: session, bracketedPaste: true)
         }
     }
 
@@ -1178,22 +1315,41 @@ public final class MainWindowController: NSWindowController {
         }
     }
 
-    private func injectIntoFocusedPane(_ text: String, submit: Bool) {
-        guard let pane = store.focusedTerminalPane() else { return }
+    /// Edit › Send Selection to Agent (⇧⌘A), and the terminal's right-click menu. A selection from
+    /// another pane arrives fenced and labelled so the agent knows what it is looking at; one from
+    /// the agent's own pane (quoting its answer back) arrives as is.
+    @objc public func sendSelectionToAgent(_ sender: Any?) {
+        guard let source = store.focusedTerminalPane(),
+              let text = TabSleepingController.shared.existingSurface(for: source.id)?.selectionText(),
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let target = store.agentTarget() else {
+            NSSound.beep()
+            return
+        }
+        deliver(target.id == source.id ? text : Self.fenced(text, from: source), to: target)
+    }
+
+    /// "From `npm test` in ~/app:" plus the text in a code fence longer than any it contains.
+    static func fenced(_ text: String, from pane: PaneMetadata) -> String {
+        let body = text.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
+        var fence = "```"
+        while body.contains(fence) { fence += "`" }
+        let what = pane.runningCommand.map { "`\($0)`" } ?? "the terminal"
+        return "From \(what) in \(OmnibarView.tildify(pane.cwd)):\n\(fence)\n\(body)\n\(fence)\n"
+    }
+
+    /// Pastes `text` into `pane` without submitting it and puts you there to add to it: moving
+    /// focus to the agent is the confirmation that it arrived.
+    func deliver(_ text: String, to pane: PaneMetadata) {
         if let surfaceView = TabSleepingController.shared.existingSurface(for: pane.id), surfaceView.surface != nil {
             surfaceView.pasteText(text)
-            if submit {
-                // Send Enter through the same PTY path as the paste (a separate `zmx send` could
-                // overtake it), after a beat so TUIs like claude / codex finish ingesting the paste.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                    surfaceView.sendReturnKey()
-                }
-            }
-            window?.makeFirstResponder(surfaceView)
         } else {
             _ = ZmxSessionManager.shared.sendText(text, to: pane.zmxSessionName, bracketedPaste: true)
-            if submit {
-                _ = ZmxSessionManager.shared.sendText("\r", to: pane.zmxSessionName, bracketedPaste: false)
+        }
+        if store.focusedTerminalPane()?.id != pane.id { store.focusPane(pane.id) }
+        DispatchQueue.main.async { [weak self] in
+            if let view = TabSleepingController.shared.existingSurface(for: pane.id) {
+                self?.window?.makeFirstResponder(view)
             }
         }
     }
@@ -1215,6 +1371,12 @@ extension MainWindowController: NSMenuItemValidation {
             return true
         case #selector(newTab(_:)), #selector(newSpace(_:)), #selector(newWorktree(_:)):
             return window?.attachedSheet == nil
+        case #selector(sendSelectionToAgent(_:)):
+            let target = store.agentTarget()
+            menuItem.title = target.map { "Send Selection to \(store.numberedName(of: $0.id))" } ?? "Send Selection to Agent"
+            let hasSelection = store.focusedTerminalPane()
+                .flatMap { TabSleepingController.shared.existingSurface(for: $0.id)?.selectionText() } != nil
+            return mainIsKey && target != nil && hasSelection
         case #selector(reopenClosedTab(_:)):
             return window?.attachedSheet == nil && !store.state.closedTabs.isEmpty
         case #selector(closeActiveTab(_:)):
