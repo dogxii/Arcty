@@ -47,6 +47,7 @@ public final class MainWindowController: NSWindowController {
     private var inspectorHost: NSHostingView<InspectorDrawerView>?
     private var omnibarBackdrop: DismissibleBackdropView?
     private var omnibarKeyMonitor: Any?
+    private var stripWheelMonitor: Any?
 
     private var cancellables: Set<AnyCancellable> = []
     private var lastRenderKey: RenderKey?
@@ -85,6 +86,7 @@ public final class MainWindowController: NSWindowController {
         super.init(window: win)
         setupHierarchy()
         bindState()
+        installSpacesStripWheel()
         applyTheme()
         renderActiveTab()
     }
@@ -283,6 +285,45 @@ public final class MainWindowController: NSWindowController {
         let inspectorVisible: Bool
     }
 
+    /// A mouse wheel only scrolls up and down; over the spaces strip (which only scrolls
+    /// sideways) it scrolls the strip, like a browser's tab strip. Trackpads swipe sideways
+    /// already and are left alone.
+    private func installSpacesStripWheel() {
+        stripWheelMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            guard let self, event.window === self.window, !event.hasPreciseScrollingDeltas,
+                  abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX),
+                  self.scrollSpacesStrip(lines: event.scrollingDeltaY, at: event.locationInWindow) else { return event }
+            return nil
+        }
+    }
+
+    /// Scrolls the strip sideways by wheel lines if `point` (window coordinates) is over it and
+    /// it has somewhere to go; false otherwise (the wheel then does what it always does).
+    func scrollSpacesStrip(lines: CGFloat, at point: NSPoint) -> Bool {
+        guard let strip = spacesStrip(), let document = strip.documentView,
+              strip.bounds.contains(strip.convert(point, from: nil)) else { return false }
+        let clip = strip.contentView
+        let maxX = document.frame.width - clip.bounds.width
+        guard maxX > 0 else { return false }
+        var origin = clip.bounds.origin
+        // A wheel notch is a line: 16 pt, a few notches a space pill.
+        origin.x = min(max(0, origin.x - lines * 16), maxX)
+        clip.scroll(to: origin)
+        strip.reflectScrolledClipView(clip)
+        return true
+    }
+
+    /// The sidebar's sideways-scrolling strip: wider inside than out, one row tall.
+    private func spacesStrip() -> NSScrollView? {
+        func find(_ view: NSView) -> NSScrollView? {
+            if let sv = view as? NSScrollView, let doc = sv.documentView,
+               doc.frame.width > sv.contentView.bounds.width + 1, sv.bounds.height <= 44 { return sv }
+            for sub in view.subviews { if let found = find(sub) { return found } }
+            return nil
+        }
+        return sidebarHost.flatMap(find)
+    }
+
     private func bindState() {
         store.$state
             .receive(on: DispatchQueue.main)
@@ -295,6 +336,13 @@ public final class MainWindowController: NSWindowController {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.applyTheme()
+            }
+            .store(in: &cancellables)
+
+        store.$interruptedConversations
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.updatePaneHeaders()
             }
             .store(in: &cancellables)
 
@@ -561,6 +609,17 @@ public final class MainWindowController: NSWindowController {
 
     private func updatePaneHeaders() {
         guard let tab = store.activeTab else { return }
+        // A conversation cut off when the pane's session died: offer it back in that pane.
+        splitContainer.updateInterrupted(
+            store.interruptedConversations,
+            resume: { [weak self] paneID in
+                self?.store.resumeInterrupted(paneID: paneID)
+                self?.focusActiveTerminal()
+            },
+            dismiss: { [weak self] paneID in
+                self?.store.dismissInterrupted(paneID: paneID)
+            }
+        )
         guard ArctySettings.shared.showPaneHeaders else {
             splitContainer.updateHeaders([:])
             return
@@ -841,6 +900,32 @@ public final class MainWindowController: NSWindowController {
         if step == "split" { splitHorizontal() }
         if step == "sidebar" { toggleSidebar() }
         if step == "omnibar" { toggleOmnibar(initialQuery: "") }
+        if step.hasPrefix("snapshot="), let view = window?.contentView,
+           let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+            // The window drawn by the app itself: no screen-recording permission needed.
+            view.cacheDisplay(in: view.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: String(step.dropFirst("snapshot=".count))))
+        }
+        if step.hasPrefix("spaces=") {
+            for name in step.dropFirst("spaces=".count).split(separator: "+") { store.createSpace(name: String(name)) }
+        }
+        if step == "hscroll", let strip = spacesStrip() {
+            // Three wheel notches down over the spaces strip.
+            let center = strip.convert(NSPoint(x: strip.bounds.midX, y: strip.bounds.midY), to: nil)
+            let before = strip.contentView.bounds.origin.x
+            let handled = scrollSpacesStrip(lines: -3, at: center)
+            FileHandle.standardError.write(Data("  hscroll: handled=\(handled) x \(before) → \(strip.contentView.bounds.origin.x)\n".utf8))
+        }
+        if step == "keeper" {
+            ConversationKeeper.track()
+        }
+        if step == "interrupted" {
+            let panes = store.state.panes.values.map { "\($0.id.prefix(8)) agent=\($0.agentCLI.rawValue) session=\($0.agentSession?.sessionID.prefix(8) ?? "-")" }
+            FileHandle.standardError.write(Data("  panes: \(panes.joined(separator: "; "))\n  interrupted: \(store.interruptedConversations.mapValues { "\($0.agent.rawValue) \($0.title.prefix(30))" })\n".utf8))
+        }
+        if step == "resumeinterrupted", let paneID = store.interruptedConversations.keys.first {
+            store.resumeInterrupted(paneID: paneID)
+        }
         if step == "responder" {
             let name = window?.firstResponder.map { String(describing: type(of: $0)) } ?? "nil"
             FileHandle.standardError.write(Data("  responder=\(name) omnibar=\(isOmnibarVisible)\n".utf8))

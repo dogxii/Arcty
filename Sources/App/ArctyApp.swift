@@ -37,10 +37,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             }
         }
 
+        // Before any terminal attaches (attaching recreates a missing session): panes whose
+        // session died with a conversation in it offer to resume it.
+        ConversationKeeper.findInterrupted()
+
         // Bootstrap libghostty runtime & background managers
         GhosttyRuntime.shared.bootstrap()
         TabSleepingController.shared.start()
         AgentProcessMonitor.shared.start()
+        ConversationKeeper.start()
 
         // Notifications (agent waiting for input, OSC 9/777) only work inside a real .app bundle.
         if Bundle.main.bundlePath.hasSuffix(".app") {

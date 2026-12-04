@@ -28,6 +28,9 @@ public struct SidebarView: View {
     @AppStorage("sidebar.worktreesExpanded") private var worktreesExpanded: Bool = false
     @State private var blueprintsExpanded: Bool = true
     @Namespace private var selectionNamespace
+    /// The spaces strip: all of it, and the part on screen ("+" becomes a menu when they differ).
+    @State private var spacesContentWidth: CGFloat = 0
+    @State private var spacesVisibleWidth: CGFloat = 0
 
     public init(
         store: WorkspaceStore = .shared,
@@ -130,85 +133,138 @@ public struct SidebarView: View {
 
     // MARK: - Pieces
 
+    /// Spaces across the top, scrolling sideways when there are more than fit. "+" makes a new
+    /// space while they all fit; once some are scrolled out of sight it opens a menu of every
+    /// space (the current one checked) with New Space at the bottom. Both "+" are the same
+    /// size, so switching never changes the strip's width.
     private func spacesStrip(palette p: ThemeEngine.Palette) -> some View {
         HStack(spacing: DS.Space.xs) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: DS.Space.xxs) {
-                    ForEach(store.state.spaces) { space in
-                        let isSelected = space.id == store.state.activeSpaceID
-                        Button {
-                            withAnimation(DS.spring) { store.selectSpace(space.id) }
-                        } label: {
-                            // Padding 16 puts the first dot on the rows' icon column (x = 28).
-                            HStack(spacing: DS.Space.md) {
-                                Circle()
-                                    .fill((NSColor(hex: space.accentHex) ?? p.accent).swiftUIColor)
-                                    .frame(width: 8, height: 8)
-                                    .shadow(color: (NSColor(hex: space.accentHex) ?? p.accent).swiftUIColor.opacity(isSelected ? 0.6 : 0), radius: 3)
-                                Text(space.name)
-                                    .font(DS.ui(DS.Text.body, isSelected ? .semibold : .medium))
-                                    .lineLimit(1)
-                            }
-                            .foregroundColor(isSelected ? p.textPrimary.swiftUIColor : p.textSecondary.swiftUIColor)
-                            .padding(.horizontal, DS.Space.xl)
-                            .frame(height: DS.Sidebar.sectionHeaderHeight)
-                            .background {
-                                if isSelected {
-                                    RoundedRectangle(cornerRadius: DS.radiusMedium, style: .continuous)
-                                        .fill(p.surfaceSelected.swiftUIColor)
-                                        .matchedGeometryEffect(id: "space-selection", in: selectionNamespace)
-                                }
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(PressableStyle())
-                        .contextMenu {
-                            Button("Rename Space…") {
-                                onRenameSpace(space.id)
-                            }
-                            Menu("Color") {
-                                ForEach(WorkspaceStore.spaceColors, id: \.hex) { swatch in
-                                    Button {
-                                        withAnimation(DS.ease) { store.setSpaceColor(spaceID: space.id, hex: swatch.hex) }
-                                    } label: {
-                                        if swatch.hex.caseInsensitiveCompare(space.accentHex) == .orderedSame {
-                                            Label(swatch.name, systemImage: "checkmark")
-                                        } else {
-                                            Text(swatch.name)
-                                        }
-                                    }
-                                }
-                                Divider()
-                                Button("Custom Color…") {
-                                    SpaceColorPanel.shared.pick(initial: space.accentHex) { hex in
-                                        store.setSpaceColor(spaceID: space.id, hex: hex)
-                                    }
-                                }
-                            }
-                            if store.state.spaces.count > 1 {
-                                Divider()
-                                Button("Delete Space…", role: .destructive) {
-                                    onDeleteSpace(space.id)
-                                }
-                            }
-                        }
-                    }
+                    ForEach(store.state.spaces) { space in spacePill(space, palette: p) }
                 }
+                .onGeometryChange(for: CGFloat.self, of: \.size.width) { spacesContentWidth = $0 }
             }
-
-            Button(action: onCreateSpace) {
-                Image(systemName: "plus")
-                    .font(.system(size: 11, weight: .medium))
-                    .frame(width: DS.Sidebar.iconColumn, height: DS.Sidebar.iconColumn)
+            .onGeometryChange(for: CGFloat.self, of: \.size.width) { spacesVisibleWidth = $0 }
+            if spacesContentWidth > spacesVisibleWidth + 0.5 {
+                spacesMenu(palette: p)
+            } else {
+                newSpaceButton(palette: p)
             }
-            .buttonStyle(GhostButtonStyle(palette: p))
-            .help("New Space from Folder… (⇧⌘N)")
-            .accessibilityLabel("New Space from Folder")
         }
         // Top flush with the terminal card; "+" in the rows' trailing column.
         .padding(.leading, DS.Sidebar.inset)
         .padding(.trailing, DS.Sidebar.inset + DS.Sidebar.rowPadding)
         .padding(.bottom, DS.Space.md)
+    }
+
+    private func spaceColor(_ space: Space, _ p: ThemeEngine.Palette) -> Color {
+        (NSColor(hex: space.accentHex) ?? p.accent).swiftUIColor
+    }
+
+    private func spacePill(_ space: Space, palette p: ThemeEngine.Palette) -> some View {
+        let isSelected = space.id == store.state.activeSpaceID
+        return Button {
+            withAnimation(DS.spring) { store.selectSpace(space.id) }
+        } label: {
+            // Padding 16 puts the first dot on the rows' icon column (x = 28).
+            HStack(spacing: DS.Space.md) {
+                Circle()
+                    .fill(spaceColor(space, p))
+                    .frame(width: 8, height: 8)
+                    .shadow(color: spaceColor(space, p).opacity(isSelected ? 0.6 : 0), radius: 3)
+                Text(space.name)
+                    .font(DS.ui(DS.Text.body, isSelected ? .semibold : .medium))
+                    .lineLimit(1)
+            }
+            .foregroundColor(isSelected ? p.textPrimary.swiftUIColor : p.textSecondary.swiftUIColor)
+            .padding(.horizontal, DS.Space.xl)
+            .frame(height: DS.Sidebar.sectionHeaderHeight)
+            .background {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: DS.radiusMedium, style: .continuous)
+                        .fill(p.surfaceSelected.swiftUIColor)
+                        .matchedGeometryEffect(id: "space-selection", in: selectionNamespace)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableStyle())
+        .contextMenu { spaceActions(space) }
+    }
+
+    private func newSpaceButton(palette p: ThemeEngine.Palette) -> some View {
+        Button(action: onCreateSpace) {
+            Image(systemName: "plus")
+                .font(.system(size: 11, weight: .medium))
+                .frame(width: DS.Sidebar.iconColumn, height: DS.Sidebar.iconColumn)
+        }
+        .buttonStyle(GhostButtonStyle(palette: p))
+        .help("New Space from Folder… (⇧⌘N)")
+        .accessibilityLabel("New Space from Folder")
+    }
+
+    /// "+" when some spaces are scrolled out of sight: the same button, opening a menu of every
+    /// space by name (the current one checked), then New Space.
+    private func spacesMenu(palette p: ThemeEngine.Palette) -> some View {
+        Button {
+            SpacesMenu.show(
+                spaces: store.state.spaces,
+                current: store.state.activeSpaceID,
+                select: { id in withAnimation(DS.spring) { store.selectSpace(id) } },
+                newSpace: onCreateSpace
+            )
+        } label: {
+            Image(systemName: "plus")
+                .font(.system(size: 11, weight: .medium))
+                .frame(width: DS.Sidebar.iconColumn, height: DS.Sidebar.iconColumn)
+        }
+        .buttonStyle(GhostButtonStyle(palette: p))
+        .help("All Spaces, New Space")
+        .accessibilityLabel("Spaces")
+    }
+
+    /// A colored dot for menus, which draw SF Symbols in one color.
+    static func dot(_ hex: String) -> NSImage {
+        let image = NSImage(size: NSSize(width: 10, height: 10), flipped: false) { rect in
+            (NSColor(hex: hex) ?? .systemBlue).setFill()
+            NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1)).fill()
+            return true
+        }
+        image.isTemplate = false
+        return image
+    }
+
+    @ViewBuilder
+    private func spaceActions(_ space: Space) -> some View {
+        Button("Rename Space…") {
+            onRenameSpace(space.id)
+        }
+        Menu("Color") {
+            ForEach(WorkspaceStore.spaceColors, id: \.hex) { swatch in
+                Button {
+                    withAnimation(DS.ease) { store.setSpaceColor(spaceID: space.id, hex: swatch.hex) }
+                } label: {
+                    if swatch.hex.caseInsensitiveCompare(space.accentHex) == .orderedSame {
+                        Label(swatch.name, systemImage: "checkmark")
+                    } else {
+                        Text(swatch.name)
+                    }
+                }
+            }
+            Divider()
+            Button("Custom Color…") {
+                SpaceColorPanel.shared.pick(initial: space.accentHex) { hex in
+                    store.setSpaceColor(spaceID: space.id, hex: hex)
+                }
+            }
+        }
+        if store.state.spaces.count > 1 {
+            Divider()
+            Button("Delete Space…", role: .destructive) {
+                onDeleteSpace(space.id)
+            }
+        }
     }
 
     private func newTabRow(palette p: ThemeEngine.Palette) -> some View {
@@ -1119,4 +1175,40 @@ private struct ReopenHint: View {
             if !Task.isCancelled { visible = false }
         }
     }
+}
+
+/// The menu behind "+" when not every space fits in the strip: opens under the click.
+@MainActor
+enum SpacesMenu {
+    private final class Handler: NSObject {
+        let action: () -> Void
+        init(_ action: @escaping () -> Void) { self.action = action }
+        @objc func run() { action() }
+    }
+
+    static func show(spaces: [Space], current: String, select: @escaping (String) -> Void, newSpace: @escaping () -> Void) {
+        guard let event = NSApp.currentEvent, let window = event.window, let content = window.contentView else { return }
+        let menu = NSMenu()
+        var handlers: [Handler] = []
+        func item(_ title: String, image: NSImage? = nil, on: Bool = false, _ action: @escaping () -> Void) {
+            let handler = Handler(action)
+            handlers.append(handler)
+            let item = NSMenuItem(title: title, action: #selector(Handler.run), keyEquivalent: "")
+            item.target = handler
+            item.image = image
+            item.state = on ? .on : .off
+            menu.addItem(item)
+        }
+        for space in spaces {
+            item(space.name, image: SidebarView.dot(space.accentHex), on: space.id == current) { select(space.id) }
+        }
+        menu.addItem(.separator())
+        item("New Space from Folder…", newSpace)
+        // The menu doesn't own its targets: keep them for as long as it is open.
+        objc_setAssociatedObject(menu, &handlersKey, handlers, .OBJC_ASSOCIATION_RETAIN)
+        let point = content.convert(event.locationInWindow, from: nil)
+        menu.popUp(positioning: nil, at: point, in: content)
+    }
+
+    nonisolated(unsafe) private static var handlersKey = 0
 }

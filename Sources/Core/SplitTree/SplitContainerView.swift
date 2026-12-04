@@ -128,6 +128,14 @@ public final class SplitContainerView: NSView {
         }
     }
 
+    /// Shows "conversation interrupted · Resume" in the panes that have one (pane ID → it).
+    public func updateInterrupted(_ refs: [String: AgentSessionRef], resume: @escaping (String) -> Void, dismiss: @escaping (String) -> Void) {
+        for wrapper in leafWrappers.values {
+            guard let paneID = wrapper.terminalPaneID else { continue }
+            wrapper.setInterrupted(refs[paneID], resume: { resume(paneID) }, dismiss: { dismiss(paneID) })
+        }
+    }
+
     /// Updates the per-pane title bars (leaf ID → info). Headers only show when a tab is split:
     /// a lone pane is already described by the sidebar and top bar.
     public func updateHeaders(_ infos: [String: PaneHeaderInfo]) {
@@ -209,6 +217,8 @@ final class PaneChromeView: NSView {
     private var hostedView: NSView
     private var searchBar: TerminalSearchBar?
     private var header: PaneHeaderView?
+    private var interruptedBar: NSHostingView<InterruptedConversationBar>?
+    private var interruptedRef: AgentSessionRef?
     private let dimView = PassthroughView()
     private var isFocusedPane = true
     var onMouseDown: ((String) -> Void)?
@@ -312,6 +322,30 @@ final class PaneChromeView: NSView {
         }
     }
 
+    /// The pane this leaf shows, when it is a terminal ("term:<pane ID>").
+    var terminalPaneID: String? {
+        contentID.hasPrefix("term:") ? String(contentID.dropFirst(5)) : nil
+    }
+
+    func setInterrupted(_ ref: AgentSessionRef?, resume: @escaping () -> Void, dismiss: @escaping () -> Void) {
+        guard let ref else {
+            interruptedBar?.removeFromSuperview()
+            interruptedBar = nil
+            interruptedRef = nil
+            return
+        }
+        let bar = InterruptedConversationBar(ref: ref, palette: ThemeEngine.shared.palette, resume: resume, dismiss: dismiss)
+        if let interruptedBar {
+            interruptedBar.rootView = bar
+        } else {
+            let host = NSHostingView(rootView: bar)
+            addSubview(host, positioned: .above, relativeTo: dimView)
+            interruptedBar = host
+        }
+        if interruptedRef != ref { needsLayout = true }
+        interruptedRef = ref
+    }
+
     func setFocused(_ focused: Bool, inSplit: Bool, palette: ThemeEngine.Palette) {
         isFocusedPane = focused
         layer?.backgroundColor = palette.terminalBg.cgColor
@@ -335,6 +369,13 @@ final class PaneChromeView: NSView {
         // ships a default), so background colors and images reach the edges.
         hostedView.frame = content.integral
         dimView.frame = bounds
+        if let interruptedBar {
+            // Floats at the top of the pane, centred, clear of the search bar's corner.
+            let inset = DS.Space.lg
+            let size = interruptedBar.fittingSize
+            let width = min(size.width, bounds.width - inset * 2)
+            interruptedBar.frame = NSRect(x: (bounds.width - width) / 2, y: content.maxY - size.height - inset, width: width, height: size.height).integral
+        }
         if let searchBar {
             // Floats DS.Space.lg in from the pane's top-right corner.
             let inset = DS.Space.lg
@@ -739,5 +780,46 @@ final class HeaderCloseButton: NSView {
         guard let palette else { return }
         icon.contentTintColor = hovering ? palette.textPrimary : palette.textMuted
         layer?.backgroundColor = hovering ? palette.surfaceHover.cgColor : nil
+    }
+}
+
+/// "Claude's conversation “Fix login redirect” was interrupted · Resume ✕", over a pane whose
+/// session died (a restart) with a conversation in it. Resume types the agent's own resume
+/// command into the pane's new shell.
+struct InterruptedConversationBar: View {
+    let ref: AgentSessionRef
+    let palette: ThemeEngine.Palette
+    let resume: () -> Void
+    let dismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: DS.Space.md) {
+            AgentGlyph(agent: ref.agent, size: 16)
+            Text("\(ref.agent.displayName)'s conversation “\(ref.title)” was interrupted")
+                .font(DS.ui(DS.Text.small))
+                .foregroundColor(palette.textPrimary.swiftUIColor)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Button("Resume", action: resume)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            Button(action: dismiss) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .frame(width: 20, height: 20)
+            }
+            .buttonStyle(GhostButtonStyle(palette: palette))
+            .help("Dismiss")
+            .accessibilityLabel("Dismiss")
+        }
+        .padding(.leading, DS.Space.md)
+        .padding(.trailing, DS.Space.sm)
+        .frame(height: 36)
+        .frame(maxWidth: 560)
+        .background(
+            RoundedRectangle(cornerRadius: DS.radiusMedium, style: .continuous)
+                .fill(palette.surfaceRaised.swiftUIColor)
+                .shadow(color: .black.opacity(palette.isDark ? 0.4 : 0.12), radius: 10, y: 4)
+        )
     }
 }
