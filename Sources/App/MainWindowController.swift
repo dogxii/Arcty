@@ -77,7 +77,7 @@ public final class MainWindowController: NSWindowController {
         win.isMovableByWindowBackground = false
         win.minSize = NSSize(width: 760, height: 500)
         win.tabbingMode = .disallowed
-        // Closing it with Settings still open keeps the app running; the Dock brings it back.
+        // Closing it keeps the app running (see AppDelegate); the Dock brings it back as it was.
         win.isReleasedWhenClosed = false
         // Centered on first launch; a saved frame (autosave) replaces this afterwards.
         win.center()
@@ -899,6 +899,12 @@ public final class MainWindowController: NSWindowController {
         if step == "split" { splitHorizontal() }
         if step == "sidebar" { toggleSidebar() }
         if step == "omnibar" { toggleOmnibar(initialQuery: "") }
+        // close / reopen: the window's close button, then a Dock click (logs whether it is on screen).
+        if step == "close" { window?.performClose(nil) }
+        if step == "reopen" { _ = NSApp.delegate?.applicationShouldHandleReopen?(NSApp, hasVisibleWindows: false) }
+        if ["close", "reopen", "omnibar"].contains(step) {
+            FileHandle.standardError.write(Data("window visible: \(window?.isVisible == true)\n".utf8))
+        }
         if step.hasPrefix("settings="), let section = SettingsSection(rawValue: String(step.dropFirst("settings=".count))) {
             SettingsWindowController.shared.show(section)
         }
@@ -1108,6 +1114,11 @@ public final class MainWindowController: NSWindowController {
 
     public func toggleOmnibar(initialQuery: String) {
         if isOmnibarVisible {
+            // Left open in a closed window: show it again rather than closing it unseen.
+            if window?.isVisible == false {
+                bringToFront()
+                return
+            }
             omnibarBackdrop?.removeFromSuperview()
             omnibarBackdrop = nil
             isOmnibarVisible = false
@@ -1125,6 +1136,7 @@ public final class MainWindowController: NSWindowController {
             return nil
         }
 
+        bringToFront()
         isOmnibarVisible = true
         let backdrop = DismissibleBackdropView(frame: rootView.bounds)
         backdrop.wantsLayer = true
