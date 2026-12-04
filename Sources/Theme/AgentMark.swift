@@ -366,6 +366,7 @@ final class AgentAvatarView: NSView {
 
     init(tileSize: CGFloat) {
         self.tileSize = tileSize
+        Self.created += 1
         super.init(frame: NSRect(x: 0, y: 0, width: tileSize + Self.ringInset * 2, height: tileSize + Self.ringInset * 2))
         wantsLayer = true
         layer?.masksToBounds = false
@@ -382,6 +383,18 @@ final class AgentAvatarView: NSView {
         badgeLayer.addSublayer(checkLayer)
         // Selector-based: unregistered automatically when the view goes away.
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(displayOptionsChanged), name: Motion.didChange, object: nil)
+    }
+
+    /// Debug counters: avatars made, and status animations (re)started.
+    nonisolated(unsafe) static var created = 0
+    nonisolated(unsafe) static var animationStarts = 0
+
+    /// Debug: what the bug looks like, a ring whose animation is gone.
+    func dropAnimationForTesting() { ringLayer.removeAllAnimations() }
+
+    /// The status animation is on the layer (debug checks).
+    var isAnimatingStatus: Bool {
+        ringLayer.animation(forKey: "chase") != nil || ringLayer.animation(forKey: "pulse") != nil
     }
 
     @objc private func displayOptionsChanged() {
@@ -458,7 +471,48 @@ final class AgentAvatarView: NSView {
         return side * 4 * 0.92
     }
 
+    // MARK: Keeping the animation alive
+
+    /// Avatars that should be animating. Something outside the status (AppKit, the window
+    /// server) can drop a layer's animation while the status stays "working", leaving a still
+    /// arc: a check every 1.5 s puts it back, seamlessly thanks to `lockToClock`.
+    private static let animated = NSHashTable<AgentAvatarView>.weakObjects()
+    private static var healTimer: Timer?
+
+    private func watchAnimation() {
+        let wants = (activity == .working || activity == .waiting) && !Motion.reduced
+        if wants { Self.animated.add(self) } else { Self.animated.remove(self) }
+        guard wants, Self.healTimer == nil else { return }
+        let timer = Timer(timeInterval: 1.5, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                for view in Self.animated.allObjects where view.window != nil && !view.isAnimatingStatus {
+                    view.updateStatus(animated: false)
+                    ActivityLog.record("ring healed: \(view.agent.rawValue) \(view.activity) window visible=\(view.window?.isVisible == true)"
+                        + " occluded=\(view.window?.occlusionState.contains(.visible) == false) app active=\(NSApp.isActive)"
+                        + " key=\(view.window?.isKeyWindow == true)")
+                }
+                if Self.animated.allObjects.isEmpty {
+                    Self.healTimer?.invalidate()
+                    Self.healTimer = nil
+                }
+            }
+        }
+        timer.tolerance = 0.5
+        RunLoop.main.add(timer, forMode: .common)
+        Self.healTimer = timer
+    }
+
+    /// Starts a looping animation where the shared clock says it is, not at its beginning: a
+    /// ring whose status is set again (or whose view is made again) keeps turning instead of
+    /// jumping back, which a status refreshed every second made look frozen. Every ring on
+    /// screen turns in step, too.
+    private func lockToClock(_ animation: CABasicAnimation, period: CFTimeInterval) {
+        let now = CACurrentMediaTime()
+        animation.beginTime = ringLayer.convertTime(now, from: nil) - now.truncatingRemainder(dividingBy: period)
+    }
+
     private func updateStatus(animated: Bool) {
+        defer { watchAnimation() }
         ringLayer.removeAllAnimations()
         ringLayer.opacity = 1
         ringLayer.lineDashPattern = nil
@@ -478,7 +532,9 @@ final class AgentAvatarView: NSView {
             chase.toValue = -len
             chase.duration = 1.3
             chase.repeatCount = .infinity
+            lockToClock(chase, period: chase.duration)
             ringLayer.add(chase, forKey: "chase")
+            Self.animationStarts += 1
         case .waiting:
             ringLayer.strokeColor = palette.amberWaiting.cgColor
             ringLayer.lineWidth = Motion.reduced ? 2.25 : 1.75
@@ -490,6 +546,7 @@ final class AgentAvatarView: NSView {
             pulse.autoreverses = true
             pulse.repeatCount = .infinity
             pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            lockToClock(pulse, period: pulse.duration * 2)
             ringLayer.add(pulse, forKey: "pulse")
         case .busy:
             ringLayer.strokeColor = palette.textMuted.withAlphaComponent(0.6).cgColor

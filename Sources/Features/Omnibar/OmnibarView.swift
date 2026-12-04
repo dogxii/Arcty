@@ -129,9 +129,13 @@ public struct OmnibarView: View {
     @FocusState private var isFocused: Bool
 
     @ObservedObject private var launcher = AgentLauncher.shared
+    /// esc caught by the window before it can reach a terminal.
+    @ObservedObject var keys: OmnibarKeys
     /// Prompt files for the focused pane's project and yours, read as the palette opens.
     @State private var prompts: [AgentPrompt] = []
     /// A prompt waiting for its `{{input}}`: the field asks for it instead of searching.
+    /// Conversations agents saved on this Mac (read as the palette opens; cached after that).
+    @State private var sessions: [PastSession] = []
     @State private var pendingPrompt: AgentPrompt?
     @State private var pendingNewTab = false
     @State private var promptInput = ""
@@ -143,10 +147,12 @@ public struct OmnibarView: View {
         store: WorkspaceStore = .shared,
         theme: ThemeEngine = .shared,
         initialQuery: String = "",
+        keys: OmnibarKeys,
         onCommand: @escaping (OmnibarCommand) -> Void,
         onRunPrompt: @escaping (AgentPrompt, String?, Bool) -> Void,
         onDismiss: @escaping () -> Void
     ) {
+        self.keys = keys
         self._query = State(initialValue: initialQuery)
         self.store = store
         self.theme = theme
@@ -164,9 +170,13 @@ public struct OmnibarView: View {
         case launchAgent(AgentCLI)
         case space(Space)
         case prompt(AgentPrompt)
+        case session(PastSession)
+        case continueAgent(AgentCLI)
 
         var id: String {
             switch self {
+            case .session(let s): return "session:\(s.id)"
+            case .continueAgent(let a): return "continue:\(a.rawValue)"
             case .prompt(let p): return "prompt:\(p.id)"
             case .space(let s): return "space:\(s.id)"
             case .launchAgent(let a): return "agent:\(a.rawValue)"
@@ -274,7 +284,21 @@ public struct OmnibarView: View {
                 if let score = FuzzyMatch.score(query: trimmed, in: "New \(agent.displayName) Tab", extra: "\(agent.executable ?? "") agent start launch") {
                     scored.append((.launchAgent(agent), score + 250))
                 }
+                if agent.continueCommand != nil,
+                   let score = FuzzyMatch.score(query: trimmed, in: "Continue Last \(agent.displayName) Conversation", extra: "\(agent.executable ?? "") resume session history previous") {
+                    scored.append((.continueAgent(agent), score + 240))
+                }
             }
+            // Past conversations by title: this project's first, at most eight.
+            let here = store.focusedTerminalPane()?.cwd ?? ""
+            let matched = sessions.compactMap { session -> (Entry, Int)? in
+                guard let score = FuzzyMatch.score(query: trimmed, in: session.title,
+                                                   extra: "\(session.agent.displayName) \(WorkspaceStore.folderLabel(for: session.cwd)) resume conversation session history")
+                else { return nil }
+                let local = !here.isEmpty && (here == session.cwd || here.hasPrefix(session.cwd + "/") || session.cwd.hasPrefix(here + "/"))
+                return (.session(session), score + 60 + (local ? 40 : 0))
+            }
+            scored += matched.sorted { $0.1 > $1.1 }.prefix(8)
         }
 
         for bp in store.blueprints {
@@ -371,13 +395,9 @@ public struct OmnibarView: View {
                     .foregroundColor(p.textMuted.swiftUIColor)
                     // Same column as the row icons below.
                     .frame(width: 20)
-                Group {
-                    if let pendingPrompt {
-                        TextField(pendingPrompt.worktree ? "Describe the task — it names the branch too" : "Describe the task", text: $promptInput)
-                    } else {
-                        TextField("Search tabs, agents, folders — / for prompts, > for commands", text: $query)
-                    }
-                }
+                // One field for both search and a prompt's question: swapping fields lost focus,
+                // and keys (esc!) went to the terminal behind the palette.
+                TextField(fieldPlaceholder, text: fieldText)
                     .textFieldStyle(.plain)
                     .font(DS.ui(DS.Text.title))
                     .foregroundColor(p.textPrimary.swiftUIColor)
@@ -407,15 +427,7 @@ public struct OmnibarView: View {
                     .onKeyPress(.tab) {
                         completePath(currentEntries, selection: clampedSelection)
                     }
-                Button {
-                    // esc backs out of a prompt's question before closing the palette.
-                    if pendingPrompt != nil {
-                        pendingPrompt = nil
-                        DispatchQueue.main.async { isFocused = true }
-                    } else {
-                        onDismiss()
-                    }
-                } label: {
+                Button(action: escape) {
                     KeyCap(text: "esc", palette: p)
                 }
                 .buttonStyle(.plain)
@@ -446,6 +458,14 @@ public struct OmnibarView: View {
                         AgentChip(agent: agent, palette: p) {
                             onDismiss()
                             store.createAgentTab(agent)
+                        }
+                        .contextMenu {
+                            if agent.continueCommand != nil {
+                                Button("Continue Last Conversation Here") {
+                                    onDismiss()
+                                    store.continueLastConversation(agent)
+                                }
+                            }
                         }
                     }
                     Spacer(minLength: 0)
@@ -532,6 +552,7 @@ public struct OmnibarView: View {
             hoverEnabled = false
             refreshPathCompletions(newValue)
         }
+        .onChange(of: keys.escapes) { _, _ in escape() }
         .onAppear {
             withAnimation(DS.ease) { appeared = true }
             isFocused = true
@@ -541,7 +562,9 @@ public struct OmnibarView: View {
             DispatchQueue.global(qos: .userInitiated).async {
                 let list = GitWorktreeService.listWorktrees(for: cwd)
                 let found = PromptLibrary.load(repoRoot: GitWorktreeService.repoRoot(for: cwd))
+                let past = AgentSessionHistory.load()
                 DispatchQueue.main.async {
+                    self.sessions = past
                     // Only worth listing when the repo actually has more than one worktree.
                     self.worktrees = list.count > 1 ? list : []
                     self.prompts = found
@@ -565,6 +588,13 @@ public struct OmnibarView: View {
             guard query.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed else { return }
             pathCompletions = found
         }
+    }
+
+    /// "5 min ago", "yesterday".
+    static func ago(_ date: Date) -> String {
+        let f = RelativeDateTimeFormatter()
+        f.unitsStyle = .short
+        return f.localizedString(for: date, relativeTo: Date())
     }
 
     static func tildify(_ path: String) -> String {
@@ -698,6 +728,24 @@ public struct OmnibarView: View {
                 Spacer(minLength: DS.Space.md)
                 trailing(destination(of: prompt, newTab: false), p, show: isSelected)
 
+            case .session(let session):
+                AgentGlyph(agent: session.agent, size: 18).frame(width: 20)
+                Text(session.title)
+                    .font(DS.ui(DS.Text.body, .medium))
+                    .foregroundColor(p.textPrimary.swiftUIColor)
+                    .lineLimit(1)
+                detailText("\(WorkspaceStore.folderLabel(for: session.cwd)) · \(Self.ago(session.updated))", p)
+                Spacer(minLength: DS.Space.md)
+                trailing(store.livePane(for: session) == nil ? "Resume" : "Go to pane", p, show: isSelected)
+
+            case .continueAgent(let agent):
+                AgentGlyph(agent: agent, size: 18).frame(width: 20)
+                Text("Continue Last \(agent.displayName) Conversation")
+                    .font(DS.ui(DS.Text.body, .medium))
+                    .foregroundColor(p.textPrimary.swiftUIColor)
+                detailText("in \(WorkspaceStore.folderLabel(for: store.focusedTerminalPane()?.cwd ?? NSHomeDirectory()))", p)
+                Spacer(minLength: DS.Space.md)
+
             case .worktree(let wt):
                 icon("arrow.triangle.branch", p.textSecondary, p)
                 Text(wt.branch)
@@ -743,6 +791,25 @@ public struct OmnibarView: View {
             .truncationMode(text.hasPrefix("/") || text.hasPrefix("~") ? .head : .tail)
     }
 
+    private var fieldText: Binding<String> {
+        pendingPrompt == nil ? $query : $promptInput
+    }
+
+    private var fieldPlaceholder: String {
+        guard let pendingPrompt else { return "Search tabs, agents, folders — / for prompts, > for commands" }
+        return pendingPrompt.worktree ? "Describe the task — it names the branch too" : "Describe the task"
+    }
+
+    /// esc: backs out of a prompt's question, else closes the palette.
+    private func escape() {
+        if pendingPrompt != nil {
+            pendingPrompt = nil
+            isFocused = true
+        } else {
+            onDismiss()
+        }
+    }
+
     private var headerSymbol: String {
         if pendingPrompt != nil || Self.isPromptQuery(query) { return "text.bubble" }
         return query.hasPrefix(">") ? "command" : "magnifyingglass"
@@ -776,8 +843,7 @@ public struct OmnibarView: View {
             pendingPrompt = prompt
             pendingNewTab = newTab
             promptInput = ""
-            // The question's field replaces the search field: focus it once it exists.
-            DispatchQueue.main.async { isFocused = true }
+            isFocused = true
             return
         }
         // Dismiss first so commands that open sheets or move focus start from a clean state.
@@ -785,6 +851,10 @@ public struct OmnibarView: View {
         switch entry {
         case .prompt(let prompt):
             onRunPrompt(prompt, nil, newTab)
+        case .session(let session):
+            store.resume(session)
+        case .continueAgent(let agent):
+            store.continueLastConversation(agent)
         case .openDirectory(let dir):
             _ = store.createTab(cwd: dir, title: (dir as NSString).lastPathComponent)
         case .tab(let tab, _, _, _, _):
@@ -867,4 +937,10 @@ enum FuzzyMatch {
         guard qi == q.count else { return nil }
         return score - text.count / 10
     }
+}
+
+/// Keys the window controller takes for the palette before anything else sees them.
+@MainActor
+final class OmnibarKeys: ObservableObject {
+    @Published var escapes = 0
 }

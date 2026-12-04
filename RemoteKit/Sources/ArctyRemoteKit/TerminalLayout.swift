@@ -45,8 +45,9 @@ public enum TerminalLayout {
         guard !prev.isBlank, !next.isBlank, !prev.isRule, !next.isRule else { return nil }
         let prevText = prev.text
         let nextText = next.text
-        // The terminal wrapped a line with no room left: a path or URL cut mid-word.
-        if prev.width == columns, prevText.last != " ", nextText.first != " " { return .softWrap }
+        // The terminal wrapped a line with no room left: a path or URL cut mid-word. A line
+        // that starts a list item starts a line, however wide the one before it.
+        if prev.width == columns, prevText.last != " ", nextText.first != " ", !startsItem(Substring(nextText)) { return .softWrap }
         // The agent wrapped words: the next line's first word wouldn't have fit.
         let body = nextText.drop(while: { $0 == " " })
         guard !body.isEmpty, !startsItem(body) else { return nil }

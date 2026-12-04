@@ -27,6 +27,8 @@ public final class AgentProcessMonitor {
     private var sessionPIDs: [String: pid_t] = [:]
     private var screenSignals: [String: ScreenSignals] = [:]
     private var workingSince: [String: Date] = [:]
+    /// The last raw terminal title per pane (with its status mark), for the activity log.
+    private var rawTitles: [String: String] = [:]
     /// Panes whose agent just posted its own desktop notification (OSC 9/777): skip ours for a bit.
     private var agentNotifiedAt: [String: Date] = [:]
 
@@ -53,6 +55,7 @@ public final class AgentProcessMonitor {
     /// OSC 0/2 title change. Claude animates its mark about once a second while working; parsing
     /// drops the animation frame so only real changes (topic, busy ↔ idle) reach the store.
     public func titleChanged(paneID: String, raw: String) {
+        rawTitles[paneID] = raw
         let (text, busy) = TerminalTitle.parse(raw)
         WorkspaceStore.shared.updateRuntime(paneID: paneID) { pane in
             if !text.isEmpty { pane.title = text }
@@ -220,6 +223,13 @@ public final class AgentProcessMonitor {
         let old = pane.agentState
         let new = resolveState(pane)
         guard new != old else { return }
+        let screen = screenSignals[paneID]
+        ActivityLog.record(
+            "\(pane.agentCLI.rawValue) \(paneID.prefix(8)) \(old.rawValue)→\(new.rawValue)"
+            + " title=\((rawTitles[paneID] ?? "").debugDescription) titleBusy=\(pane.titleBusy.map(String.init) ?? "nil")"
+            + " progress=\(pane.progressBusy.map(String.init) ?? "nil")"
+            + " screen=\(screen.map { "busy:\($0.busy) waiting:\($0.waiting)" } ?? "nil")"
+        )
 
         let seen = isSeen(paneID)
         let settings = ArctySettings.shared
@@ -551,6 +561,43 @@ enum SignalTrace {
                 h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close()
             } else {
                 try? Data(line.utf8).write(to: url)
+            }
+        }
+    }
+}
+
+/// Agent state changes, one line each, in ~/Library/Logs/Arcty/activity.log: what the title mark,
+/// progress report and screen said when a pane went working → idle and back. Local only; rotates
+/// at 512 KB. For "the ring said working but it was done" reports.
+enum ActivityLog {
+    private static let queue = DispatchQueue(label: "arcty.activity-log", qos: .utility)
+    private static let url: URL = {
+        let dir = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Logs/\(AppProfile.supportDirectoryName)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("activity.log")
+    }()
+    private static let stamp: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"
+        return f
+    }()
+
+    static func record(_ line: String) {
+        let text = stamp.string(from: Date()) + " " + line + "\n"
+        queue.async {
+            let fm = FileManager.default
+            if let size = (try? fm.attributesOfItem(atPath: url.path))?[.size] as? Int, size > 512_000 {
+                let old = url.appendingPathExtension("old")
+                try? fm.removeItem(at: old)
+                try? fm.moveItem(at: url, to: old)
+            }
+            if let handle = try? FileHandle(forWritingTo: url) {
+                handle.seekToEndOfFile()
+                handle.write(Data(text.utf8))
+                try? handle.close()
+            } else {
+                try? Data(text.utf8).write(to: url)
             }
         }
     }

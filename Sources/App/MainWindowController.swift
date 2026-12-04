@@ -46,6 +46,7 @@ public final class MainWindowController: NSWindowController {
     private let rightDivider = HairlineDividerView(splitID: "inspector", axis: .horizontal)
     private var inspectorHost: NSHostingView<InspectorDrawerView>?
     private var omnibarBackdrop: DismissibleBackdropView?
+    private var omnibarKeyMonitor: Any?
 
     private var cancellables: Set<AnyCancellable> = []
     private var lastRenderKey: RenderKey?
@@ -838,6 +839,56 @@ public final class MainWindowController: NSWindowController {
     public func debugStep(_ step: String) {
         FileHandle.standardError.write(Data("ARCTY_DEBUG_STEPS → \(step)\n".utf8))
         if step == "split" { splitHorizontal() }
+        if step == "sidebar" { toggleSidebar() }
+        if step == "omnibar" { toggleOmnibar(initialQuery: "") }
+        if step == "responder" {
+            let name = window?.firstResponder.map { String(describing: type(of: $0)) } ?? "nil"
+            FileHandle.standardError.write(Data("  responder=\(name) omnibar=\(isOmnibarVisible)\n".utf8))
+        }
+        if step == "esc", let window,
+           let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                        windowNumber: window.windowNumber, context: nil, characters: "\u{1B}",
+                                        charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53) {
+            // Through the app's event queue, like a real key: monitors and responders see it.
+            NSApp.postEvent(event, atStart: false)
+        }
+        if step == "hide" { NSApp.hide(nil) }
+        if step == "unhide" { NSApp.unhide(nil) }
+        if step == "minimize" { window?.miniaturize(nil) }
+        if step == "restore" { window?.deminiaturize(nil) }
+        if step == "orderout" { window?.orderOut(nil) }
+        if step == "orderfront" { window?.orderFront(nil) }
+        if step == "dropring" {
+            func walk(_ view: NSView) {
+                (view as? AgentAvatarView)?.dropAnimationForTesting()
+                view.subviews.forEach(walk)
+            }
+            if let root = window?.contentView { walk(root) }
+        }
+        if step == "rings" {
+            // Every status avatar on screen: which state it shows and whether it is animating.
+            func walk(_ view: NSView) {
+                if let avatar = view as? AgentAvatarView, avatar.window != nil {
+                    FileHandle.standardError.write(Data("  ring \(avatar.agent.rawValue) \(avatar.activity) animating=\(avatar.isAnimatingStatus)\n".utf8))
+                }
+                view.subviews.forEach(walk)
+            }
+            if let root = window?.contentView { walk(root) }
+            FileHandle.standardError.write(Data("  avatars created=\(AgentAvatarView.created) animation starts=\(AgentAvatarView.animationStarts)\n".utf8))
+        }
+        if step == "space" { selectNextSpace() }
+        if step.hasPrefix("resume=") {
+            // The newest saved conversation of that agent, resumed through ARCTY_DEBUG_AGENT_EXE
+            // (the fake agent) so nothing real starts.
+            let agent = AgentCLI(rawValue: String(step.dropFirst("resume=".count)))
+            guard let session = AgentSessionHistory.load().first(where: { $0.agent == agent }),
+                  var command = session.resumeCommand, let exe = session.agent.executable else { return }
+            if let fake = ProcessInfo.processInfo.environment["ARCTY_DEBUG_AGENT_EXE"] {
+                command = fake + command.dropFirst(exe.count)
+            }
+            FileHandle.standardError.write(Data("  resume \(session.title.prefix(40)) in \(session.cwd)\n".utf8))
+            store.createAgentTab(session.agent, cwd: session.cwd, command: command)
+        }
         if step == "send" {
             focusedSurfaceView()?.performBindingAction("select_all")
             sendSelectionToAgent(nil)
@@ -960,8 +1011,18 @@ public final class MainWindowController: NSWindowController {
             omnibarBackdrop?.removeFromSuperview()
             omnibarBackdrop = nil
             isOmnibarVisible = false
+            if let monitor = omnibarKeyMonitor { NSEvent.removeMonitor(monitor) }
+            omnibarKeyMonitor = nil
             focusActiveTerminal()
             return
+        }
+        // esc belongs to the palette while it is open, wherever focus is: it must never reach
+        // a terminal, where it would interrupt the agent.
+        let keys = OmnibarKeys()
+        omnibarKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, self.isOmnibarVisible, event.window === self.window, event.keyCode == 53 else { return event }
+            keys.escapes += 1
+            return nil
         }
 
         isOmnibarVisible = true
@@ -976,6 +1037,7 @@ public final class MainWindowController: NSWindowController {
             store: store,
             theme: theme,
             initialQuery: initialQuery,
+            keys: keys,
             onCommand: { [weak self] command in
                 self?.perform(command)
             },
@@ -997,6 +1059,27 @@ public final class MainWindowController: NSWindowController {
 
         rootView.addSubview(backdrop)
         omnibarBackdrop = backdrop
+        // Take focus from the terminal for the search field ourselves: SwiftUI's focus request
+        // alone can leave the terminal first responder, and then typing (and esc) went there.
+        focusOmnibarField(in: host, attempts: 10)
+    }
+
+    private func focusOmnibarField(in host: NSView, attempts: Int) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isOmnibarVisible, let window = self.window else { return }
+            func field(in view: NSView) -> NSTextField? {
+                if let f = view as? NSTextField, f.isEditable { return f }
+                for sub in view.subviews { if let f = field(in: sub) { return f } }
+                return nil
+            }
+            if let field = field(in: host) {
+                if (window.firstResponder as? NSTextView)?.delegate as? NSTextField !== field {
+                    window.makeFirstResponder(field)
+                }
+            } else if attempts > 0 {
+                self.focusOmnibarField(in: host, attempts: attempts - 1)
+            }
+        }
     }
 
     private func perform(_ command: OmnibarCommand) {

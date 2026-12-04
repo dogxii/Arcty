@@ -25,6 +25,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         Self.dropInheritedAgentSession()
+        // Reads agents' saved conversations once, so the Omnibar's first search is instant.
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 3) { _ = AgentSessionHistory.load() }
 
         if let resPath = Bundle.main.resourcePath {
             let ghosttyRes = (resPath as NSString).appendingPathComponent("ghostty")
@@ -121,7 +123,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { Self.debugType(keys, in: controller.window) }
         }
         // `ARCTY_DEBUG_STEPS="3:split,6:send,9:prompt=review,12:prompt=task=Fix login!"` runs
-        // steps at those seconds: split, send (select all in the focused pane, Send to Agent),
+        // steps at those seconds: split, sidebar (show/hide), space (next space),
+        // send (select all in the focused pane, Send to Agent),
         // prompt=<file name>[=<input>] (a trailing ! starts a new agent tab).
         for step in (env["ARCTY_DEBUG_STEPS"] ?? "").split(separator: ",") {
             let parts = step.split(separator: ":", maxSplits: 1).map(String.init)

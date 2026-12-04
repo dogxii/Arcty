@@ -216,6 +216,9 @@ private struct AgentsPane: View {
     @ObservedObject var settings: ArctySettings
     @ObservedObject private var launcher = AgentLauncher.shared
     @ObservedObject private var theme = ThemeEngine.shared
+    /// Read from the agents' own instruction files, which are the source of truth.
+    @State private var replyLanguage: String? = AgentReplyLanguage.current()?.id
+    @State private var replyLanguageError: String?
 
     var body: some View {
         Form {
@@ -237,6 +240,30 @@ private struct AgentsPane: View {
                 }
             } footer: {
                 Footnote("Arcty finds agents on your shell's PATH and tracks them however you start them: from the launcher or by typing the command.")
+            }
+            Section {
+                Picker("Agents reply in", selection: $replyLanguage) {
+                    Text("Their default").tag(String?.none)
+                    ForEach(AgentReplyLanguage.languages) { Text($0.name).tag(Optional($0.id)) }
+                }
+                .onChange(of: replyLanguage) { _, id in
+                    do {
+                        try AgentReplyLanguage.apply(AgentReplyLanguage.languages.first { $0.id == id })
+                    } catch {
+                        replyLanguageError = error.localizedDescription
+                        replyLanguage = AgentReplyLanguage.current()?.id
+                    }
+                }
+            } footer: {
+                let files = AgentReplyLanguage.installedTargets().map { "~/" + $0.target.path }
+                Footnote(files.isEmpty
+                    ? "Applies to Claude Code, Codex, Gemini and opencode once they're set up on this Mac."
+                    : "Adds one marked block to each agent's own instructions (\(files.joined(separator: ", "))), so it holds however you start them. Code, commands and errors stay as they are. New sessions pick it up.")
+            }
+            .alert("Couldn't Change the Reply Language", isPresented: Binding(get: { replyLanguageError != nil }, set: { if !$0 { replyLanguageError = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(replyLanguageError ?? "")
             }
             Section {
                 LabeledContent {

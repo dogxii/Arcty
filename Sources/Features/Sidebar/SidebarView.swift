@@ -573,6 +573,13 @@ private struct NewTabRow: View {
                     HStack(spacing: DS.Space.xxs) {
                         ForEach(Array(agents.enumerated()), id: \.element) { idx, agent in
                             AgentLaunchButton(agent: agent, palette: palette) { launch(agent) }
+                                .contextMenu {
+                                    if agent.continueCommand != nil {
+                                        Button("Continue Last Conversation Here") {
+                                            WorkspaceStore.shared.continueLastConversation(agent)
+                                        }
+                                    }
+                                }
                                 .transition(.scale(scale: 0.5).combined(with: .opacity)
                                     .animation(DS.spring.delay(Double(idx) * 0.025)))
                         }
@@ -599,6 +606,12 @@ private struct NewTabRow: View {
                 Divider()
                 ForEach(agents, id: \.self) { agent in
                     Button("New \(agent.displayName) Tab") { launch(agent) }
+                }
+                Divider()
+                ForEach(agents.filter { $0.continueCommand != nil }, id: \.self) { agent in
+                    Button("Continue Last \(agent.displayName) Conversation") {
+                        WorkspaceStore.shared.continueLastConversation(agent)
+                    }
                 }
             }
         }
