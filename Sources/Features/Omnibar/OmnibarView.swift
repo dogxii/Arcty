@@ -129,6 +129,8 @@ public struct OmnibarView: View {
     @FocusState private var isFocused: Bool
 
     @ObservedObject private var launcher = AgentLauncher.shared
+    /// esc caught by the window before it can reach a terminal.
+    @ObservedObject var keys: OmnibarKeys
     /// Prompt files for the focused pane's project and yours, read as the palette opens.
     @State private var prompts: [AgentPrompt] = []
     /// A prompt waiting for its `{{input}}`: the field asks for it instead of searching.
@@ -145,10 +147,12 @@ public struct OmnibarView: View {
         store: WorkspaceStore = .shared,
         theme: ThemeEngine = .shared,
         initialQuery: String = "",
+        keys: OmnibarKeys,
         onCommand: @escaping (OmnibarCommand) -> Void,
         onRunPrompt: @escaping (AgentPrompt, String?, Bool) -> Void,
         onDismiss: @escaping () -> Void
     ) {
+        self.keys = keys
         self._query = State(initialValue: initialQuery)
         self.store = store
         self.theme = theme
@@ -391,13 +395,9 @@ public struct OmnibarView: View {
                     .foregroundColor(p.textMuted.swiftUIColor)
                     // Same column as the row icons below.
                     .frame(width: 20)
-                Group {
-                    if let pendingPrompt {
-                        TextField(pendingPrompt.worktree ? "Describe the task — it names the branch too" : "Describe the task", text: $promptInput)
-                    } else {
-                        TextField("Search tabs, agents, folders — / for prompts, > for commands", text: $query)
-                    }
-                }
+                // One field for both search and a prompt's question: swapping fields lost focus,
+                // and keys (esc!) went to the terminal behind the palette.
+                TextField(fieldPlaceholder, text: fieldText)
                     .textFieldStyle(.plain)
                     .font(DS.ui(DS.Text.title))
                     .foregroundColor(p.textPrimary.swiftUIColor)
@@ -427,15 +427,7 @@ public struct OmnibarView: View {
                     .onKeyPress(.tab) {
                         completePath(currentEntries, selection: clampedSelection)
                     }
-                Button {
-                    // esc backs out of a prompt's question before closing the palette.
-                    if pendingPrompt != nil {
-                        pendingPrompt = nil
-                        DispatchQueue.main.async { isFocused = true }
-                    } else {
-                        onDismiss()
-                    }
-                } label: {
+                Button(action: escape) {
                     KeyCap(text: "esc", palette: p)
                 }
                 .buttonStyle(.plain)
@@ -560,6 +552,7 @@ public struct OmnibarView: View {
             hoverEnabled = false
             refreshPathCompletions(newValue)
         }
+        .onChange(of: keys.escapes) { _, _ in escape() }
         .onAppear {
             withAnimation(DS.ease) { appeared = true }
             isFocused = true
@@ -798,6 +791,25 @@ public struct OmnibarView: View {
             .truncationMode(text.hasPrefix("/") || text.hasPrefix("~") ? .head : .tail)
     }
 
+    private var fieldText: Binding<String> {
+        pendingPrompt == nil ? $query : $promptInput
+    }
+
+    private var fieldPlaceholder: String {
+        guard let pendingPrompt else { return "Search tabs, agents, folders — / for prompts, > for commands" }
+        return pendingPrompt.worktree ? "Describe the task — it names the branch too" : "Describe the task"
+    }
+
+    /// esc: backs out of a prompt's question, else closes the palette.
+    private func escape() {
+        if pendingPrompt != nil {
+            pendingPrompt = nil
+            isFocused = true
+        } else {
+            onDismiss()
+        }
+    }
+
     private var headerSymbol: String {
         if pendingPrompt != nil || Self.isPromptQuery(query) { return "text.bubble" }
         return query.hasPrefix(">") ? "command" : "magnifyingglass"
@@ -831,8 +843,7 @@ public struct OmnibarView: View {
             pendingPrompt = prompt
             pendingNewTab = newTab
             promptInput = ""
-            // The question's field replaces the search field: focus it once it exists.
-            DispatchQueue.main.async { isFocused = true }
+            isFocused = true
             return
         }
         // Dismiss first so commands that open sheets or move focus start from a clean state.
@@ -926,4 +937,10 @@ enum FuzzyMatch {
         guard qi == q.count else { return nil }
         return score - text.count / 10
     }
+}
+
+/// Keys the window controller takes for the palette before anything else sees them.
+@MainActor
+final class OmnibarKeys: ObservableObject {
+    @Published var escapes = 0
 }

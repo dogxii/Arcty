@@ -389,6 +389,9 @@ final class AgentAvatarView: NSView {
     nonisolated(unsafe) static var created = 0
     nonisolated(unsafe) static var animationStarts = 0
 
+    /// Debug: what the bug looks like, a ring whose animation is gone.
+    func dropAnimationForTesting() { ringLayer.removeAllAnimations() }
+
     /// The status animation is on the layer (debug checks).
     var isAnimatingStatus: Bool {
         ringLayer.animation(forKey: "chase") != nil || ringLayer.animation(forKey: "pulse") != nil
@@ -468,6 +471,37 @@ final class AgentAvatarView: NSView {
         return side * 4 * 0.92
     }
 
+    // MARK: Keeping the animation alive
+
+    /// Avatars that should be animating. Something outside the status (AppKit, the window
+    /// server) can drop a layer's animation while the status stays "working", leaving a still
+    /// arc: a check every 1.5 s puts it back, seamlessly thanks to `lockToClock`.
+    private static let animated = NSHashTable<AgentAvatarView>.weakObjects()
+    private static var healTimer: Timer?
+
+    private func watchAnimation() {
+        let wants = (activity == .working || activity == .waiting) && !Motion.reduced
+        if wants { Self.animated.add(self) } else { Self.animated.remove(self) }
+        guard wants, Self.healTimer == nil else { return }
+        let timer = Timer(timeInterval: 1.5, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                for view in Self.animated.allObjects where view.window != nil && !view.isAnimatingStatus {
+                    view.updateStatus(animated: false)
+                    ActivityLog.record("ring healed: \(view.agent.rawValue) \(view.activity) window visible=\(view.window?.isVisible == true)"
+                        + " occluded=\(view.window?.occlusionState.contains(.visible) == false) app active=\(NSApp.isActive)"
+                        + " key=\(view.window?.isKeyWindow == true)")
+                }
+                if Self.animated.allObjects.isEmpty {
+                    Self.healTimer?.invalidate()
+                    Self.healTimer = nil
+                }
+            }
+        }
+        timer.tolerance = 0.5
+        RunLoop.main.add(timer, forMode: .common)
+        Self.healTimer = timer
+    }
+
     /// Starts a looping animation where the shared clock says it is, not at its beginning: a
     /// ring whose status is set again (or whose view is made again) keeps turning instead of
     /// jumping back, which a status refreshed every second made look frozen. Every ring on
@@ -478,6 +512,7 @@ final class AgentAvatarView: NSView {
     }
 
     private func updateStatus(animated: Bool) {
+        defer { watchAnimation() }
         ringLayer.removeAllAnimations()
         ringLayer.opacity = 1
         ringLayer.lineDashPattern = nil
