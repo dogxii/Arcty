@@ -31,6 +31,8 @@ cp "$BIN_PATH" "$APP_BUNDLE/Contents/MacOS/${APP_NAME}"
 
 cp "$ROOT_DIR/Resources/AppIcon.icns" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
 cp -R "$ROOT_DIR/Resources/AgentIcons" "$APP_BUNDLE/Contents/Resources/AgentIcons"
+# Translations (so far the Settings window): <lang>.lproj/Localizable.strings for Bundle.main.
+xcrun xcstringstool compile "$ROOT_DIR/Resources/Localizable.xcstrings" --output-directory "$APP_BUNDLE/Contents/Resources"
 
 # Everything Ghostty looks up under GHOSTTY_RESOURCES_DIR must ship in the bundle; a missing piece
 # only shows on machines without Ghostty.app's own resources in the environment.
@@ -64,6 +66,11 @@ cat > "$APP_BUNDLE/Contents/Info.plist" << EOF
 <dict>
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>en</string>
+        <string>zh-Hans</string>
+    </array>
     <key>CFBundleExecutable</key>
     <string>Arcty</string>
     <key>CFBundleIconFile</key>

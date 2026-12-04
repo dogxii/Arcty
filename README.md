@@ -90,7 +90,7 @@ Requires macOS 14 or later on Apple Silicon.
 A companion iPhone app that shows every agent on your Mac, which one needs you, and its screen. From the phone you can approve, pick an option, type a reply, interrupt, or send a photo.
 
 - **Pairing:** scan a QR code in **Settings › iPhone**. Only phones you pair can connect, and you can remove them one by one.
-- **Connection:** on the same Wi-Fi the phone connects to your Mac directly. Anywhere else it connects through a relay that only passes the end-to-end encrypted connection along, so it can't read or change anything. You can [run your own relay](relay/README.md).
+- **Connection:** on the same Wi-Fi the phone connects to your Mac directly. From anywhere else it can use [Tailscale](https://tailscale.com), if both devices are on it, or your own relay, which you deploy on Cloudflare's free plan with one click (**Settings › iPhone › Set Up on Cloudflare…**, or [here](relay/README.md)). The relay only passes the end-to-end encrypted connection along, so it can't read or change anything.
 - **Availability:** the app isn't on the App Store yet. Build it from [`iOS/`](docs/remote/PLAN.md#ios-app).
 
 ### Terminal
@@ -101,7 +101,7 @@ A companion iPhone app that shows every agent on your Mac, which one needs you, 
 
 ## Privacy
 
-Arcty runs on your Mac. It reads agent conversations locally and read-only, and it collects no analytics. It changes an agent's configuration only for features you turn on, such as replying in your language. Network access is limited to Arcty Remote, which is off until you enable it and is end-to-end encrypted.
+Arcty runs on your Mac. It reads agent conversations locally and read-only, and it collects no analytics. It changes an agent's configuration only for features you turn on, such as replying in your language. It goes online for two things only: a daily look at the list of releases on GitHub (you can turn it off in Settings › General), and Arcty Remote, which is off until you enable it, is end-to-end encrypted, and uses a relay only if you deploy your own.
 
 ## Keyboard shortcuts
 

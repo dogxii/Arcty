@@ -11,9 +11,9 @@ public final class ArctySettings: ObservableObject {
         public var id: String { rawValue }
         var title: String {
             switch self {
-            case .currentFolder: return "Current pane's folder"
-            case .spaceFolder: return "Space folder"
-            case .home: return "Home folder"
+            case .currentFolder: return String(localized: "Current pane's folder")
+            case .spaceFolder: return String(localized: "Space folder")
+            case .home: return String(localized: "Home folder")
             }
         }
     }
@@ -23,10 +23,10 @@ public final class ArctySettings: ObservableObject {
         public var id: String { rawValue }
         var title: String {
             switch self {
-            case .off: return "Neutral"
-            case .subtle: return "Soft"
-            case .normal: return "Tinted"
-            case .vivid: return "Vivid"
+            case .off: return String(localized: "Neutral")
+            case .subtle: return String(localized: "Soft")
+            case .normal: return String(localized: "Tinted")
+            case .vivid: return String(localized: "Vivid")
             }
         }
         /// Opacity of the space color over the window chrome (dark appearance).
@@ -43,7 +43,13 @@ public final class ArctySettings: ObservableObject {
     public enum Padding: String, CaseIterable, Identifiable, Sendable {
         case compact, comfortable, roomy
         public var id: String { rawValue }
-        var title: String { rawValue.capitalized }
+        var title: String {
+            switch self {
+            case .compact: return String(localized: "Compact")
+            case .comfortable: return String(localized: "Comfortable")
+            case .roomy: return String(localized: "Roomy")
+            }
+        }
         var xy: (Int, Int) {
             switch self {
             case .compact: return (6, 4)
@@ -88,7 +94,7 @@ public final class ArctySettings: ObservableObject {
     @Published public var remoteEnabled: Bool { didSet { set(remoteEnabled, "remoteEnabled") } }
     /// Away from the Mac's network, phones connect through a relay (end-to-end encrypted).
     @Published public var remoteRelayEnabled: Bool { didSet { set(remoteRelayEnabled, "remoteRelayEnabled") } }
-    /// Empty: Arcty's own relay.
+    /// The user's own relay (Settings › iPhone › Set Up on Cloudflare). Empty: same network only.
     @Published public var remoteRelayURL: String { didSet { set(remoteRelayURL, "remoteRelayURL") } }
 
     // Advanced

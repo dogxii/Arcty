@@ -7,6 +7,7 @@ import SwiftUI
 struct IPhoneSettingsPane: View {
     @ObservedObject var settings: ArctySettings
     @ObservedObject private var server = RemoteServer.shared
+    @State private var tailnetAddress: String?
 
     var body: some View {
         Form {
@@ -28,21 +29,39 @@ struct IPhoneSettingsPane: View {
 
             if settings.remoteEnabled {
                 Section {
+                    TailscaleRow(address: tailnetAddress)
                     Toggle(isOn: $settings.remoteRelayEnabled) {
-                        Text("Connect from anywhere")
+                        Text("Your own relay")
                         if settings.remoteRelayEnabled { Text(relayText) }
                     }
                     if settings.remoteRelayEnabled {
-                        LabeledContent("Relay server") {
-                            TextField("Relay server", text: $settings.remoteRelayURL,
-                                      prompt: Text(RemoteServer.defaultRelayURL.isEmpty ? "https://…" : "Arcty's relay"))
+                        if !hasRelay {
+                            LabeledContent {
+                                Button("Set Up on Cloudflare…") { NSWorkspace.shared.open(RemoteServer.relaySetupURL) }
+                            } label: {
+                                Text("Cloudflare")
+                                Text("Free, and takes a few minutes. When it's deployed, paste its address below.")
+                            }
+                        }
+                        LabeledContent("Relay address") {
+                            TextField("Relay address", text: $settings.remoteRelayURL,
+                                      prompt: Text(verbatim: "https://arcty-relay.…workers.dev"))
                                 .labelsHidden()
                                 .multilineTextAlignment(.trailing)
-                                .frame(maxWidth: 260)
+                                .frame(maxWidth: 280)
                         }
                     }
+                } header: {
+                    Text("Connect from anywhere")
                 } footer: {
-                    Footnote("On the same Wi-Fi your iPhone connects to this Mac directly. Anywhere else it goes through a relay that only passes the encrypted connection along: it can't read or change anything.")
+                    Footnote("On the same Wi-Fi your iPhone connects to this Mac directly. Anywhere else it goes through Tailscale or your relay, whichever answers first. Neither can read or change anything: the connection is end-to-end encrypted.")
+                }
+                // Tailscale can come up or go down while Settings is open.
+                .task {
+                    while !Task.isCancelled {
+                        tailnetAddress = RemoteServer.reachableHosts().first(where: RemoteServer.isTailnet)
+                        try? await Task.sleep(for: .seconds(3))
+                    }
                 }
 
                 Section("Pair an iPhone") {
@@ -75,30 +94,34 @@ struct IPhoneSettingsPane: View {
 
     private var statusText: String {
         switch server.status {
-        case .off: return "Off"
-        case .starting: return "Starting…"
+        case .off: return String(localized: "Off")
+        case .starting: return String(localized: "Starting…")
         case .listening:
             let n = server.connectedDeviceIDs.count
-            if n == 0 { return server.devices.isEmpty ? "Ready to pair" : "Waiting for your iPhone" }
-            return n == 1 ? "1 iPhone connected" : "\(n) iPhones connected"
+            if n == 0 { return server.devices.isEmpty ? String(localized: "Ready to pair") : String(localized: "Waiting for your iPhone") }
+            return n == 1 ? String(localized: "1 iPhone connected") : String(localized: "\(n) iPhones connected")
         case .failed:
-            return "Can't accept connections. Another app may be using the network port. Turn this off and on again."
+            return String(localized: "Can't accept connections. Another app may be using the network port. Turn this off and on again.")
         }
     }
 
     private var relayText: String {
         switch server.relayStatus {
-        case .off: return settings.remoteRelayURL.isEmpty && RemoteServer.defaultRelayURL.isEmpty ? "Enter a relay server below." : "Off"
-        case .connecting: return "Connecting to the relay…"
-        case .connected: return "Your iPhone can reach this Mac from any network."
-        case .unreachable: return "Can't reach the relay. Trying again…"
+        case .off: return hasRelay ? String(localized: "Off") : String(localized: "Not set up yet.")
+        case .connecting: return String(localized: "Connecting to the relay…")
+        case .connected: return String(localized: "Your iPhone can reach this Mac from any network.")
+        case .unreachable: return String(localized: "Can't reach the relay. Trying again…")
         }
+    }
+
+    private var hasRelay: Bool {
+        !settings.remoteRelayURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// Technical detail, as a tooltip only.
     private var statusDetail: String? {
         switch server.status {
-        case .listening(let port): return "Listening on port \(port)"
+        case .listening(let port): return String(localized: "Listening on port \(port)")
         case .failed(let message): return message
         default: return nil
         }
@@ -110,6 +133,41 @@ struct IPhoneSettingsPane: View {
         case .failed: return Color(nsColor: .systemRed)
         default: return Color(nsColor: .tertiaryLabelColor)
         }
+    }
+}
+
+/// Tailscale needs nothing from Arcty: the phone already tries this Mac's Tailscale address
+/// (it's in the pairing code and refreshed on every connection). This row says whether it's there.
+private struct TailscaleRow: View {
+    let address: String?
+
+    /// The standalone download and the App Store build.
+    private static let bundleIDs = ["io.tailscale.ipn.macsys", "io.tailscale.ipn.macos"]
+    private static let download = URL(string: "https://tailscale.com/download")!
+
+    var body: some View {
+        LabeledContent {
+            if let address {
+                Text(verbatim: address).foregroundStyle(.secondary).textSelection(.enabled)
+            } else if let app = installedApp {
+                Button("Open Tailscale") { NSWorkspace.shared.open(app) }
+            } else {
+                Button("Get Tailscale…") { NSWorkspace.shared.open(Self.download) }
+            }
+        } label: {
+            Text(verbatim: "Tailscale")
+            if address != nil {
+                Text("Connected. Your iPhone can reach this Mac through it while Tailscale is running on the iPhone.")
+            } else if installedApp != nil {
+                Text("Not connected on this Mac.")
+            } else {
+                Text("A free private network between your own devices. Sign in to it on this Mac and your iPhone.")
+            }
+        }
+    }
+
+    private var installedApp: URL? {
+        Self.bundleIDs.lazy.compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }.first
     }
 }
 
@@ -200,8 +258,8 @@ private struct DeviceRow: View {
     }
 
     private var detail: String {
-        if connected { return "Connected" }
-        guard let seen = device.lastSeenAt else { return "Paired" }
-        return "Last seen " + seen.formatted(.relative(presentation: .named))
+        if connected { return String(localized: "Connected") }
+        guard let seen = device.lastSeenAt else { return String(localized: "Paired") }
+        return String(localized: "Last seen \(seen.formatted(.relative(presentation: .named)))")
     }
 }

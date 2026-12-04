@@ -41,8 +41,9 @@ final class RemoteServer: ObservableObject {
     @Published private(set) var pairingExpiresAt: Date?
     @Published private(set) var relayStatus: RemoteRelayLink.Status = .off
 
-    /// Arcty's own relay (relay/ in the repo). Settings › iPhone can point to another one.
-    static let defaultRelayURL = "https://arcty-relay.dogxis-account.workers.dev"
+    /// One-click deploy of relay/ to the user's own Cloudflare account (free plan). Each person
+    /// runs their own relay; Arcty ships none, so nobody spends someone else's quota.
+    static let relaySetupURL = URL(string: "https://deploy.workers.cloudflare.com/?url=https://github.com/dogxii/Arcty/tree/main/relay")!
 
     let macID: String
     let macName: String
@@ -199,8 +200,7 @@ final class RemoteServer: ObservableObject {
     // MARK: - Relay
 
     private var relayURL: String {
-        let custom = ArctySettings.shared.remoteRelayURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        return custom.isEmpty ? Self.defaultRelayURL : custom
+        ArctySettings.shared.remoteRelayURL.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private var relayWanted: Bool {
