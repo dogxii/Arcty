@@ -97,12 +97,22 @@
         }
       }
     },
-    "Can't reach %@. Check that Arcty is open, and that this iPhone is on the same Wi-Fi as your Mac (or both are on Tailscale).": {
+    "Can't reach %@. Check that Arcty is open on your Mac and that this iPhone is online.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "无法连接 %@。请确认 Arcty 已打开，并且这台 iPhone 与 Mac 在同一 Wi-Fi 下（或都已连上 Tailscale）。"
+            "value": "无法连接 %@。请确认 Mac 上的 Arcty 已打开，并且这台 iPhone 已联网。"
+          }
+        }
+      }
+    },
+    "Can't reach %@. Check that Arcty is open, and that this iPhone is on the same Wi-Fi as your Mac.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法连接 %@。请确认 Arcty 已打开，并且这台 iPhone 与 Mac 在同一 Wi-Fi 下。"
           }
         }
       }
@@ -467,12 +477,22 @@
         }
       }
     },
-    "Open Arcty on your Mac and check that Settings › iPhone is on. This iPhone needs the same Wi-Fi, or Tailscale on both. Pull down to try again.": {
+    "Open Arcty on your Mac and check that Settings › iPhone is on. Pull down to try again.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在 Mac 上打开 Arcty，并确认 Settings › iPhone 已开启。这台 iPhone 需要连同一个 Wi-Fi，或两边都连上 Tailscale。下拉可重试。"
+            "value": "在 Mac 上打开 Arcty，并确认 Settings › iPhone 已开启。下拉可重试。"
+          }
+        }
+      }
+    },
+    "Open Arcty on your Mac, check that Settings › iPhone is on, and put this iPhone on the same Wi-Fi as your Mac. Pull down to try again.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 Mac 上打开 Arcty，确认 Settings › iPhone 已开启，并让这台 iPhone 连上与 Mac 相同的 Wi-Fi。下拉可重试。"
           }
         }
       }
