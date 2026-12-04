@@ -838,6 +838,29 @@ public final class MainWindowController: NSWindowController {
     public func debugStep(_ step: String) {
         FileHandle.standardError.write(Data("ARCTY_DEBUG_STEPS → \(step)\n".utf8))
         if step == "split" { splitHorizontal() }
+        if step == "sidebar" { toggleSidebar() }
+        if step == "hide" { NSApp.hide(nil) }
+        if step == "unhide" { NSApp.unhide(nil) }
+        if step == "minimize" { window?.miniaturize(nil) }
+        if step == "restore" { window?.deminiaturize(nil) }
+        if step == "orderout" { window?.orderOut(nil) }
+        if step == "orderfront" { window?.orderFront(nil) }
+        if step == "rings" {
+            // Every status avatar on screen: which state it shows and whether it is animating.
+            func walk(_ view: NSView) {
+                if let avatar = view as? AgentAvatarView, avatar.window != nil {
+                    FileHandle.standardError.write(Data("  ring \(avatar.agent.rawValue) \(avatar.activity) animating=\(avatar.isAnimatingStatus)\n".utf8))
+                }
+                view.subviews.forEach(walk)
+            }
+            if let root = window?.contentView { walk(root) }
+            FileHandle.standardError.write(Data("  avatars created=\(AgentAvatarView.created) animation starts=\(AgentAvatarView.animationStarts)\n".utf8))
+        }
+        if step == "space" { selectNextSpace() }
+        if step == "translate" {
+            focusedSurfaceView()?.performBindingAction("select_all")
+            translateSelection(nil)
+        }
         if step == "send" {
             focusedSurfaceView()?.performBindingAction("select_all")
             sendSelectionToAgent(nil)
@@ -1329,6 +1352,11 @@ public final class MainWindowController: NSWindowController {
         deliver(target.id == source.id ? text : Self.fenced(text, from: source), to: target)
     }
 
+    /// Edit › Translate Selection (⌃⌘T).
+    @objc public func translateSelection(_ sender: Any?) {
+        focusedSurfaceView()?.translateSelection()
+    }
+
     /// "From `npm test` in ~/app:" plus the text in a code fence longer than any it contains.
     static func fenced(_ text: String, from pane: PaneMetadata) -> String {
         let body = text.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
@@ -1371,6 +1399,9 @@ extension MainWindowController: NSMenuItemValidation {
             return true
         case #selector(newTab(_:)), #selector(newSpace(_:)), #selector(newWorktree(_:)):
             return window?.attachedSheet == nil
+        case #selector(translateSelection(_:)):
+            let hasText = focusedSurfaceView()?.selectionText() != nil
+            return mainIsKey && hasText && SelectionTranslation.isAvailable
         case #selector(sendSelectionToAgent(_:)):
             let target = store.agentTarget()
             menuItem.title = target.map { "Send Selection to \(store.numberedName(of: $0.id))" } ?? "Send Selection to Agent"

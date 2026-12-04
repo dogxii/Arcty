@@ -330,6 +330,7 @@ public final class TerminalSurfaceView: NSView {
     /// Right-click menu, shown when the program in the pane doesn't take the click itself
     /// (mouse reporting). Splits and search go through Ghostty's own actions, like their shortcuts.
     public override func menu(for event: NSEvent) -> NSMenu? {
+        lastMenuPoint = convert(event.locationInWindow, from: nil)
         let menu = NSMenu()
         menu.autoenablesItems = false
         func add(_ title: String, _ action: Selector, enabled: Bool = true) {
@@ -348,6 +349,9 @@ public final class TerminalSurfaceView: NSView {
             item.isEnabled = hasSelection
             menu.addItem(item)
         }
+        if SelectionTranslation.isAvailable {
+            add("Translate Selection", #selector(contextTranslate), enabled: hasSelection)
+        }
         add("Paste", #selector(paste(_:)), enabled: NSPasteboard.general.string(forType: .string) != nil || NSImage.canInit(with: .general))
         add("Select All", #selector(selectAll(_:)), enabled: surface != nil)
         menu.addItem(.separator())
@@ -362,6 +366,19 @@ public final class TerminalSurfaceView: NSView {
     @objc private func contextSplitRight() { performBindingAction("new_split:right") }
     @objc private func contextSplitDown() { performBindingAction("new_split:down") }
     @objc private func contextFind() { performBindingAction("start_search") }
+    @objc private func contextTranslate() { translateSelection(at: lastMenuPoint) }
+
+    /// Where the right-click menu opened: the translation appears there.
+    private var lastMenuPoint: NSPoint?
+
+    /// The system translation popover for the selection, at `point` or near the top of the pane.
+    public func translateSelection(at point: NSPoint? = nil) {
+        guard let text = selectionText(), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            NSSound.beep()
+            return
+        }
+        SelectionTranslation.show(text, in: self, at: point ?? NSPoint(x: bounds.midX, y: bounds.maxY - 40))
+    }
     @objc private func contextClear() { performBindingAction("clear_screen") }
 
     @objc public func paste(_ sender: Any?) {
