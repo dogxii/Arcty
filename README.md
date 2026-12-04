@@ -23,7 +23,7 @@ xattr -cr /Applications/Arcty.app
 1. Open Arcty. You start in a terminal tab in your home folder.
 2. Start an agent: hover **New Tab** in the sidebar and pick Claude, Codex or another agent you have installed, or press `Cmd+T` for a plain shell.
 3. Keep working elsewhere. When an agent needs you or is done, its tab gets a mark and you get a notification; `Cmd+J` takes you there.
-4. Optional: pair your iPhone in **Settings › iPhone** to see and answer your agents with Arcty Remote.
+4. Optional: pair your iPhone in **Settings › iPhone** to see and answer your agents with Arcty Remote, on the same Wi-Fi or from anywhere (through an end-to-end encrypted relay).
 
 ## Highlights
 

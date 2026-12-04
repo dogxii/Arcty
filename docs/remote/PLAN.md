@@ -9,9 +9,10 @@ Store. No Arcty-run server for the core experience; the Mac is the server.
 - **Off by default, explicit pairing.** Remote input into a terminal is remote code execution by
   design. The Mac listens only after the user turns it on, and only answers phones it paired with
   by QR code. Devices can be revoked one by one.
-- **End-to-end encrypted**, on LAN and over Tailscale alike (`Noise_IK_25519_ChaChaPoly_SHA256`
-  on CryptoKit primitives, inside a WebSocket).
-- **Cheap on the Mac.** Nothing runs while no phone is connected. While one is, state is pushed
+- **End-to-end encrypted**, on the same Wi-Fi and through the relay alike (`Noise_IK_25519_ChaChaPoly_SHA256`
+  on CryptoKit primitives, over TCP or inside the relay's WebSocket).
+- **Cheap on the Mac.** While no phone is connected, nothing runs but one idle socket to the
+  relay (a ping every 30 s). While one is, state is pushed
   on change (debounced) and a screen is polled only for the pane the phone is looking at.
 - **Reuse zmx.** `zmx history <s> --vt --screen` is the screen, `zmx send` is the keyboard. No
   second terminal emulator on the Mac side.
@@ -22,7 +23,8 @@ Store. No Arcty-run server for the core experience; the Mac is the server.
 
 ```
 iPhone (ArctyRemote, SwiftUI)                       Mac (Arcty)
-  NWBrowser _arcty._tcp / hosts from QR  ──WS──▶  NWListener :47821 (+ Bonjour)
+  NWBrowser _arcty._tcp / hosts from QR  ──TCP─▶  NWListener :47821 (+ Bonjour)
+  elsewhere: relay room                   ──WSS─▶  relay ◀──WSS── Mac's standing link
   RemoteKit.NoiseIK initiator                       RemoteKit.NoiseIK responder
   ClientMessage (JSON) ───────────────────────▶   RemoteServer
                                                      ├─ state  ← WorkspaceStore (debounced)
@@ -45,6 +47,29 @@ Client → Mac: `hello`, `watch(paneID?)`, `input(paneID, text)`, `key(paneID, k
 Mac → client: `welcome`, `state(RemoteState)`, `screen(RemoteScreen)`, `error`, `pong`.
 `RemoteState` = spaces + panes (agent, activity, topic, folder, branch, attention) — what the
 sidebar shows. `RemoteScreen` = the VT text of the visible screen (SGR colors only).
+
+### From anywhere: the relay
+
+On the same Wi-Fi the phone connects directly (Bonjour, then the addresses it knows). Elsewhere
+it goes through a relay (`relay/`, a Cloudflare Worker with one Durable Object per Mac), the
+pattern Claude Code Remote Control, Happy, Remodex and iTerm2's companion use. The relay only
+splices two WebSockets; the Noise IK channel runs end to end inside, one frame per binary message.
+
+- **Room:** the Mac keeps a secret (`Remote/relay.json`); its room is
+  `sha256("arcty-room:" + secret)`. Opening `/v1/mac` needs the secret, so only that Mac can
+  hold its room.
+- **Who may knock:** each paired phone has its own token; the Mac sends the relay the token
+  hashes (`{"allow": […]}`) and drops a phone's token when it is removed. A pairing code comes
+  with a one-time token in the QR (`r`, `rm`, `rt`), so pairing works from anywhere too.
+- **Session:** a phone opens `/v1/phone`; the relay tells the Mac `{"incoming": sid}`, the Mac
+  opens `/v1/accept` for it, the phone gets `"ready"` and starts the handshake.
+- **Learning it:** the Mac's `ServerHello` carries its current addresses and the phone's relay
+  address; the phone stores both, so it keeps working after the Mac changes networks.
+- **Cost:** hibernation keeps an idle Mac's socket free (keepalive pings are auto-answered);
+  traffic is billed per message. The free plan's daily caps fit personal use.
+- **What the relay sees:** IPs, timing, sizes, room and token hashes. Not content, not keys;
+  it can't pose as either side, only refuse service.
+- Settings › iPhone › Connect from anywhere (on by default) and Relay server (empty: Arcty's).
 
 ## Milestones
 
@@ -98,6 +123,10 @@ $R --profile /tmp/phone.json key <paneID> enter
 ```
 
 The dev profile listens on 47822, the everyday app on 47821.
+
+Relay, locally: `cd relay && npm install && npx wrangler dev --port 8787`, launch the dev
+profile with `--env ARCTY_DEBUG_SETTINGS=remoteRelayURL=http://127.0.0.1:8787` once (it is
+saved), pair, then `ARCTY_REMOTE_VIA=relay $R …` skips direct addresses.
 
 ## Decisions
 

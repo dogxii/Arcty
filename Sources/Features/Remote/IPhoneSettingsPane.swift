@@ -23,10 +23,28 @@ struct IPhoneSettingsPane: View {
                     }
                 }
             } footer: {
-                Footnote("Arcty Remote shows your agents on your iPhone, tells you which one needs you, and lets you answer it. Only phones you pair can connect, and everything is end-to-end encrypted. Works on the same Wi-Fi, or from anywhere with Tailscale.")
+                Footnote("Arcty Remote shows your agents on your iPhone, tells you which one needs you, and lets you answer it. Only phones you pair can connect, and everything is end-to-end encrypted.")
             }
 
             if settings.remoteEnabled {
+                Section {
+                    Toggle(isOn: $settings.remoteRelayEnabled) {
+                        Text("Connect from anywhere")
+                        if settings.remoteRelayEnabled { Text(relayText) }
+                    }
+                    if settings.remoteRelayEnabled {
+                        LabeledContent("Relay server") {
+                            TextField("Relay server", text: $settings.remoteRelayURL,
+                                      prompt: Text(RemoteServer.defaultRelayURL.isEmpty ? "https://…" : "Arcty's relay"))
+                                .labelsHidden()
+                                .multilineTextAlignment(.trailing)
+                                .frame(maxWidth: 260)
+                        }
+                    }
+                } footer: {
+                    Footnote("On the same Wi-Fi your iPhone connects to this Mac directly. Anywhere else it goes through a relay that only passes the encrypted connection along: it can't read or change anything.")
+                }
+
                 Section("Pair an iPhone") {
                     if let link = server.pairing {
                         PairingCard(link: link, expiresAt: server.pairingExpiresAt)
@@ -65,6 +83,15 @@ struct IPhoneSettingsPane: View {
             return n == 1 ? "1 iPhone connected" : "\(n) iPhones connected"
         case .failed:
             return "Can't accept connections. Another app may be using the network port. Turn this off and on again."
+        }
+    }
+
+    private var relayText: String {
+        switch server.relayStatus {
+        case .off: return settings.remoteRelayURL.isEmpty && RemoteServer.defaultRelayURL.isEmpty ? "Enter a relay server below." : "Off"
+        case .connecting: return "Connecting to the relay…"
+        case .connected: return "Your iPhone can reach this Mac from any network."
+        case .unreachable: return "Can't reach the relay. Trying again…"
         }
     }
 

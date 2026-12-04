@@ -1,7 +1,8 @@
 import Foundation
 
 /// What the Mac's QR code carries:
-/// `arcty://pair?v=1&id=<macID>&n=<name>&k=<static key>&c=<one-time code>&p=<port>&h=<host,host>`.
+/// `arcty://pair?v=1&id=<macID>&n=<name>&k=<static key>&c=<one-time code>&p=<port>&h=<host,host>`
+/// plus, when the Mac uses a relay, `r=<relay url>&rm=<room>&rt=<one-time token>`.
 /// The key is public; the code is the secret, single use and short-lived.
 public struct PairingLink: Equatable, Sendable {
     public var macID: String
@@ -12,14 +13,17 @@ public struct PairingLink: Equatable, Sendable {
     public var port: UInt16
     /// Addresses to try when Bonjour can't see the Mac (other network, Tailscale).
     public var hosts: [String]
+    /// Lets a phone pair from anywhere; the token works only while this code does.
+    public var relay: RelayAddress?
 
-    public init(macID: String, macName: String, macKey: Data, code: String, port: UInt16, hosts: [String]) {
+    public init(macID: String, macName: String, macKey: Data, code: String, port: UInt16, hosts: [String], relay: RelayAddress? = nil) {
         self.macID = macID
         self.macName = macName
         self.macKey = macKey
         self.code = code
         self.port = port
         self.hosts = hosts
+        self.relay = relay
     }
 
     public var url: URL {
@@ -35,6 +39,13 @@ public struct PairingLink: Equatable, Sendable {
             URLQueryItem(name: "p", value: String(port)),
             URLQueryItem(name: "h", value: hosts.joined(separator: ","))
         ]
+        if let relay {
+            c.queryItems! += [
+                URLQueryItem(name: "r", value: relay.url),
+                URLQueryItem(name: "rm", value: relay.room),
+                URLQueryItem(name: "rt", value: relay.token)
+            ]
+        }
         return c.url!
     }
 
@@ -54,7 +65,11 @@ public struct PairingLink: Equatable, Sendable {
             macKey: key,
             code: code,
             port: port,
-            hosts: (q["h"] ?? "").split(separator: ",").map(String.init).filter { !$0.isEmpty }
+            hosts: (q["h"] ?? "").split(separator: ",").map(String.init).filter { !$0.isEmpty },
+            relay: q["r"].flatMap { url in
+                guard let room = q["rm"], let token = q["rt"], !room.isEmpty, !token.isEmpty else { return nil }
+                return RelayAddress(url: url, room: room, token: token)
+            }
         )
     }
 

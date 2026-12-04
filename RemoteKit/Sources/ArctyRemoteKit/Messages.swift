@@ -158,12 +158,21 @@ public struct ServerHello: Codable, Sendable, Equatable {
     public var macID: String
     public var macName: String
     public var appVersion: String
+    /// The Mac's current addresses, so a phone paired earlier learns new ones (the Mac joined
+    /// Tailscale, its Wi-Fi address changed). Optional: older Macs don't send it.
+    public var hosts: [String]?
+    /// Where to reach this Mac from anywhere, with this phone's own token. Nil while the Mac
+    /// doesn't use a relay (then a phone forgets the one it had).
+    public var relay: RelayAddress?
 
-    public init(macID: String, macName: String, appVersion: String, protocolVersion: Int = RemoteProtocol.version) {
+    public init(macID: String, macName: String, appVersion: String, hosts: [String]? = nil,
+                relay: RelayAddress? = nil, protocolVersion: Int = RemoteProtocol.version) {
         self.protocolVersion = protocolVersion
         self.macID = macID
         self.macName = macName
         self.appVersion = appVersion
+        self.hosts = hosts
+        self.relay = relay
     }
 }
 
