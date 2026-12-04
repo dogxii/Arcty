@@ -355,7 +355,6 @@ enum MainMenuBuilder {
             item("Paste", #selector(NSText.paste(_:)), "v"),
             item("Select All", #selector(NSText.selectAll(_:)), "a"),
             item("Send Selection to Agent", #selector(MWC.sendSelectionToAgent(_:)), "a", [.command, .shift], target: c),
-            item("Translate Selection", #selector(MWC.translateSelection(_:)), "t", [.command, .control], target: c),
             .separator(),
             item("Find…", #selector(MWC.findInTerminal(_:)), "f", target: c),
             item("Find Next", #selector(MWC.findNext(_:)), "g", target: c),

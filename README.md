@@ -44,7 +44,7 @@ xattr -cr /Applications/Arcty.app
   - **Send to Agent** (`Cmd+Shift+A`): select a failing test or an error in any pane and it lands in your agent's input, fenced and labelled with where it came from, not submitted, so you add your question. Files and Changes send `@path` the same way, to the agent even when a shell has focus.
   - **Prompts** (`Cmd+P`, or `/` in the Omnibar): the tasks you describe again and again, as Markdown files in `<repo>/.arcty/prompts/` (shared with the project) or `~/.config/arcty/prompts/` (yours). Variables `{{diff}}`, `{{selection}}`, `{{file}}`, `{{branch}}`, `{{clipboard}}`, `{{input}}` are filled in when you use one; `agent:` and `worktree: true` in the front matter start it in a new agent tab or a fresh worktree. Enter sends to the open agent, `Cmd+Enter` starts a new one. Format: [docs/design/AGENT-PROMPTS.md](docs/design/AGENT-PROMPTS.md).
   - **Resume past conversations**: type in the Omnibar and conversations Claude Code, Codex, opencode and Antigravity saved on this Mac show up by title, newest and this project's first. Enter opens a tab in the conversation's own folder running the agent's resume command (or goes to the pane it is still open in). Right-click an agent in New Tab for **Continue Last Conversation Here**. Read locally from each agent's own files; nothing is sent anywhere.
-  - **Agents reply in your language** (Settings › Agents), and **Translate Selection** (`Ctrl+Cmd+T`, or right-click) for the rest: translated on this Mac and laid out like the original (lists, real tables; commands, code and paths untouched). Display only: the agent never sees it.
+  - **Agents reply in your language** (Settings › Agents): Claude Code, Codex, Gemini and opencode answer in 简体中文 (or another language) however you start them.
   - See what agents made: `Cmd`-click a path in the terminal and the Inspector's **Files** tab shows it — a file previewed under the tree, a folder of screenshots as a thumbnail grid. `↑` / `↓` flips through files, `Space` opens Quick Look.
 
 ## Keyboard Shortcuts
@@ -63,7 +63,6 @@ xattr -cr /Applications/Arcty.app
 | `Cmd+L` | Omnibar: tabs (also by agent topic), prompts (`/`), commands (`>`), paths, blueprints, worktrees |
 | `Cmd+P` | Prompts |
 | `Cmd+Shift+A` | Send the terminal selection to the agent |
-| `Ctrl+Cmd+T` | Translate the terminal selection |
 | `Cmd+B` / `Cmd+\` | Show or Hide Sidebar / Inspector |
 | `Cmd+,` / `Cmd+Shift+,` | Settings / Reload Ghostty Config |
 | `Cmd+Click` | Open a URL in the browser; show a file or folder in the Inspector's Files tab |
