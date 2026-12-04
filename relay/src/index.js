@@ -10,6 +10,9 @@
 //   /v1/phone   x-arcty-room + x-arcty-token (sha256("arcty-token:" + token) must be allowed).
 //               Gets "ready" once the Mac picked up, then carries the encrypted channel.
 //   /v1/accept  Mac's side of one phone session: room + secret + x-arcty-session.
+//
+// Optional: set ALLOWED_ROOMS (comma-separated room hashes, e.g. as a secret) to serve only your
+// own Macs; every other room is refused before it reaches a Durable Object.
 
 import { DurableObject } from "cloudflare:workers";
 
@@ -36,6 +39,9 @@ export default {
     if (request.headers.has("Origin")) return reply(403, "Forbidden");
     const room = request.headers.get("x-arcty-room") ?? "";
     if (!HEX64.test(room)) return reply(400, "Bad room");
+    if (env.ALLOWED_ROOMS && !env.ALLOWED_ROOMS.split(",").map((r) => r.trim()).includes(room)) {
+      return reply(403, "Forbidden");
+    }
     if (route !== "phone") {
       const secret = request.headers.get("x-arcty-secret") ?? "";
       if (!HEX64.test(secret) || (await sha256hex("arcty-room:" + secret)) !== room) return reply(403, "Forbidden");

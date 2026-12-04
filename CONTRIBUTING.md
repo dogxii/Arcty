@@ -51,6 +51,20 @@ PATH="$PWD/scripts/dev/bin:$PATH" claude "Fix login bug" 10 ask
 
 Dev profiles also accept `ARCTY_DEBUG_*` hooks for screenshot-based checks, for example `ARCTY_DEBUG_STEPS="4:split,8:snapshot=/tmp/arcty.png"`. They are documented in `Sources/App/ArctyApp.swift`.
 
+## Translations
+
+The Settings window is translated into Simplified Chinese. The strings live in `Resources/Localizable.xcstrings`, and `bundle_app.sh` compiles them into the app. After you change Settings text, refresh the catalog's keys from the compiler and fill in the new entries (Xcode can edit the file):
+
+```bash
+swift build -c release -Xswiftc -emit-localized-strings -Xswiftc -emit-localized-strings-path -Xswiftc /tmp/arcty-strings
+xcrun xcstringstool sync Resources/Localizable.xcstrings \
+  --stringsdata /tmp/arcty-strings/SettingsView.stringsdata \
+  --stringsdata /tmp/arcty-strings/IPhoneSettingsPane.stringsdata \
+  --stringsdata /tmp/arcty-strings/ArctySettings.stringsdata
+```
+
+To see Arcty in a language without changing your Mac's: `build/Arcty.app/Contents/MacOS/Arcty -AppleLanguages '(zh-Hans)'` (in a dev profile).
+
 ## Project layout
 
 | Path | What's there |

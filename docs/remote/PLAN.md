@@ -67,9 +67,14 @@ splices two WebSockets; the Noise IK channel runs end to end inside, one frame p
   address; the phone stores both, so it keeps working after the Mac changes networks.
 - **Cost:** hibernation keeps an idle Mac's socket free (keepalive pings are auto-answered);
   traffic is billed per message. The free plan's daily caps fit personal use.
+- **Whose relay:** each user's own. Arcty ships no relay address; Settings › iPhone links to a
+  Deploy to Cloudflare button for `relay/`, and `ALLOWED_ROOMS` can limit a relay to its
+  owner's Macs.
 - **What the relay sees:** IPs, timing, sizes, room and token hashes. Not content, not keys;
   it can't pose as either side, only refuse service.
-- Settings › iPhone › Connect from anywhere (on by default) and Relay server (empty: Arcty's).
+- Settings › iPhone › Connect from anywhere: Tailscale (no setup in Arcty: the Mac's tailnet
+  address is among the hosts the phone tries; the row shows whether it's up, or links to
+  Tailscale), and Your own relay (on by default, needs a Relay address; Set Up on Cloudflare…).
 
 ## Milestones
 

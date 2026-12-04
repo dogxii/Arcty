@@ -19,7 +19,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         window.titlebarAppearsTransparent = true
         window.toolbarStyle = .unified
         window.isReleasedWhenClosed = false
-        window.title = "Settings"
+        window.title = String(localized: "Settings")
         // Centered the first time; afterwards the autosaved position wins.
         window.center()
         window.setFrameAutosaveName("ArctySettings")
@@ -56,14 +56,14 @@ enum SettingsSection: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .general: return "General"
-        case .appearance: return "Appearance"
-        case .agents: return "Agents"
-        case .notifications: return "Notifications"
-        case .iphone: return "iPhone"
-        case .terminal: return "Terminal"
-        case .advanced: return "Advanced"
-        case .about: return "About Arcty"
+        case .general: return String(localized: "General")
+        case .appearance: return String(localized: "Appearance")
+        case .agents: return String(localized: "Agents")
+        case .notifications: return String(localized: "Notifications")
+        case .iphone: return String(localized: "iPhone")
+        case .terminal: return String(localized: "Terminal")
+        case .advanced: return String(localized: "Advanced")
+        case .about: return String(localized: "About Arcty")
         }
     }
 
@@ -223,8 +223,8 @@ private struct UpdatesSection: View {
                 LabeledContent {
                     Button("Download…") { NSWorkspace.shared.open(release.page) }
                 } label: {
-                    Text("Arcty \(release.version) is available")
-                    if let current = updates.current { Text("You have \(current).") }
+                    Text("Arcty \(release.version.description) is available")
+                    if let current = updates.current { Text("You have \(current.description).") }
                 }
             } else {
                 LabeledContent {
@@ -243,20 +243,20 @@ private struct UpdatesSection: View {
     }
 
     private var statusTitle: String {
-        guard let current = updates.current else { return "Development build" }
+        guard let current = updates.current else { return String(localized: "Development build") }
         switch updates.status {
-        case .checking: return "Checking…"
-        case .failed: return "Couldn't reach GitHub"
-        case .upToDate: return "Arcty \(current) is up to date"
+        case .checking: return String(localized: "Checking…")
+        case .failed: return String(localized: "Couldn't reach GitHub")
+        case .upToDate: return String(localized: "Arcty \(current.description) is up to date")
         default: return "Arcty \(current)"
         }
     }
 
     private var statusDetail: String? {
-        guard updates.current != nil else { return "Builds from source don't check for updates." }
-        if updates.status == .failed { return "Check your connection and try again." }
+        guard updates.current != nil else { return String(localized: "Builds from source don't check for updates.") }
+        if updates.status == .failed { return String(localized: "Check your connection and try again.") }
         guard let checked = updates.lastChecked else { return nil }
-        return "Last checked " + checked.formatted(.relative(presentation: .named))
+        return String(localized: "Last checked \(checked.formatted(.relative(presentation: .named)))")
     }
 }
 
@@ -380,7 +380,7 @@ private struct AgentRow: View {
                 .opacity(installed ? 1 : 0.55)
             VStack(alignment: .leading, spacing: DS.Space.xxs) {
                 Text(agent.displayName)
-                Text(installed ? (agent.executable ?? "") : "Not installed")
+                Text(installed ? (agent.executable ?? "") : String(localized: "Not installed"))
                     .font(.system(size: DS.Text.caption, design: installed ? .monospaced : .default))
                     .foregroundStyle(.secondary)
             }
@@ -442,7 +442,7 @@ private struct TerminalPane: View {
             Section {
                 Picker("Theme", selection: $settings.terminalTheme) {
                     ForEach(themes, id: \.self) { name in
-                        Text(name == ArctySettings.defaultTerminalTheme ? "\(name) (Default)" : name).tag(name)
+                        Text(name == ArctySettings.defaultTerminalTheme ? String(localized: "\(name) (Default)") : name).tag(name)
                     }
                 }
                 .disabled(configTheme != nil)
@@ -532,7 +532,7 @@ private struct AboutPane: View {
         let info = Bundle.main.infoDictionary
         let short = updates.current?.description ?? info?["CFBundleShortVersionString"] as? String ?? "dev"
         let build = info?["CFBundleVersion"] as? String
-        return build.map { "Version \(short) (\($0))" } ?? "Version \(short)"
+        return build.map { String(localized: "Version \(short) (\($0))") } ?? String(localized: "Version \(short)")
     }
 
     var body: some View {
@@ -547,7 +547,7 @@ private struct AboutPane: View {
                 Text("Arcty").font(.system(size: 22, weight: .semibold))
                 Text(version).font(DS.ui(DS.Text.small)).foregroundStyle(.secondary).textSelection(.enabled)
                 if case .available(let release) = updates.status {
-                    Link("Arcty \(release.version) is available", destination: release.page)
+                    Link("Arcty \(release.version.description) is available", destination: release.page)
                         .font(DS.ui(DS.Text.small))
                 }
             }
@@ -576,8 +576,8 @@ private struct AboutPane: View {
 }
 
 struct Footnote: View {
-    let text: String
-    init(_ text: String) { self.text = text }
+    let text: LocalizedStringKey
+    init(_ text: LocalizedStringKey) { self.text = text }
 
     var body: some View {
         Text(text)
