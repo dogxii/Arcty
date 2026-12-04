@@ -95,6 +95,21 @@ public enum TerminalText {
                     if j < scalars.count, scalars[j] == "m", !params.hasPrefix("?"), !params.hasPrefix(">") {
                         flushText()
                         applySGR(params, to: &style)
+                    } else if j < scalars.count, scalars[j] == "C" || scalars[j] == "G" {
+                        // Cells nothing was written to come as cursor moves ("an\e[1Cerror"):
+                        // they read as spaces, unstyled. C moves right n, G to column n.
+                        let n = max(1, Int(params) ?? 1)
+                        flushText()
+                        let column = runs.reduce(0) { $0 + TerminalLine.width(of: $1.text) }
+                        let gap = scalars[j] == "C" ? n : max(0, n - 1 - column)
+                        if gap > 0 {
+                            let blank = String(repeating: " ", count: gap)
+                            if let last = runs.last, last.style == .plain {
+                                runs[runs.count - 1].text += blank
+                            } else {
+                                runs.append(TerminalRun(text: blank, style: .plain))
+                            }
+                        }
                     }
                     i = j + 1
                 } else if next == "]" || next == "P" || next == "_" || next == "^" {

@@ -14,7 +14,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             "CLAUDECODE", "CLAUDE_PID", "CLAUDE_EFFORT",
             "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_EXECPATH", "CLAUDE_CODE_SESSION_ID",
             "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_CHILD_NOTES_DIR",
-            "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN"
+            "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
+            // Started from a shell inside an Arcty pane: zmx would take every new pane for a
+            // client nested in that session and fail to start it.
+            "ZMX_SESSION"
         ]
         for name in markers { unsetenv(name) }
     }
@@ -116,6 +119,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         // keyUp after 3 s — Arcty's real key path, inside this process only (⌫ delete, ⏎ return).
         if let keys = env["ARCTY_DEBUG_TYPE"], !keys.isEmpty {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { Self.debugType(keys, in: controller.window) }
+        }
+        // `ARCTY_DEBUG_STEPS="3:split,6:send,9:prompt=review,12:prompt=task=Fix login!"` runs
+        // steps at those seconds: split, send (select all in the focused pane, Send to Agent),
+        // prompt=<file name>[=<input>] (a trailing ! starts a new agent tab).
+        for step in (env["ARCTY_DEBUG_STEPS"] ?? "").split(separator: ",") {
+            let parts = step.split(separator: ":", maxSplits: 1).map(String.init)
+            guard parts.count == 2, let at = Double(parts[0]) else { continue }
+            DispatchQueue.main.asyncAfter(deadline: .now() + at) { controller.debugStep(parts[1]) }
         }
         for (i, name) in (env["ARCTY_DEBUG_AGENTS"] ?? "").split(separator: ",").enumerated() {
             guard let agent = AgentCLI(rawValue: String(name)) else { continue }
@@ -327,6 +338,7 @@ enum MainMenuBuilder {
         fileItems += [
             .separator(),
             item("Omnibar…", #selector(MWC.toggleOmnibar(_:)), "l", target: c),
+            item("Prompts…", #selector(MWC.showPrompts(_:)), "p", target: c),
         ]
         _ = submenu("File", fileItems)
 
@@ -339,6 +351,7 @@ enum MainMenuBuilder {
             item("Copy", #selector(NSText.copy(_:)), "c"),
             item("Paste", #selector(NSText.paste(_:)), "v"),
             item("Select All", #selector(NSText.selectAll(_:)), "a"),
+            item("Send Selection to Agent", #selector(MWC.sendSelectionToAgent(_:)), "a", [.command, .shift], target: c),
             .separator(),
             item("Find…", #selector(MWC.findInTerminal(_:)), "f", target: c),
             item("Find Next", #selector(MWC.findNext(_:)), "g", target: c),

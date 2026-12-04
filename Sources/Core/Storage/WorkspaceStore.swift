@@ -341,13 +341,22 @@ public struct PersistedAppState: Codable, Equatable, Sendable {
 public final class WorkspaceStore: ObservableObject {
     public static let shared = WorkspaceStore()
 
-    @Published public var state: PersistedAppState
+    @Published public var state: PersistedAppState {
+        didSet { noteFocusChange() }
+    }
     /// A path to show in the Inspector's Files tab; a new value each time, so the same path
     /// ⌘-clicked twice still reveals.
     @Published public var fileReveal: FileReveal?
     @Published public var requestedInspectorTab: Int = 0 // 0 = changes, 1 = files
     /// The tab being renamed in place in the sidebar (UI only, not saved).
     @Published public var renamingTabID: String?
+
+    /// When each pane last had focus (runtime only): the pane you left a moment ago ranks above
+    /// one you haven't touched in an hour. The focused pane's entry is refreshed as it loses focus.
+    private var focusedAt: [String: Date] = [:]
+    private var lastFocusedPaneID: String?
+    /// The file selected in the Inspector's Files tab, for prompts' `{{file}}` (runtime only).
+    public var selectedFileInFiles: URL?
 
     private let stateURL: URL
     /// How long a closed tab's sessions stay alive for Reopen Closed Tab (Settings › Advanced).
@@ -1028,6 +1037,36 @@ public final class WorkspaceStore: ObservableObject {
             changed = true
         }
         if changed { save() }
+    }
+
+    private func noteFocusChange() {
+        let id = focusedTerminalPane()?.id
+        guard id != lastFocusedPaneID else { return }
+        let now = Date()
+        if let previous = lastFocusedPaneID { focusedAt[previous] = now }
+        if let id { focusedAt[id] = now }
+        lastFocusedPaneID = id
+    }
+
+    /// Where "Send to Agent" and prompts deliver: the focused pane if an agent runs there, else
+    /// the agent last focused in this tab, else in this space. Nil when no agent is open nearby.
+    public func agentTarget() -> PaneMetadata? {
+        if let focused = focusedTerminalPane(), focused.agentCLI != .none { return focused }
+        func latest(_ ids: [String]) -> PaneMetadata? {
+            ids.compactMap { state.panes[$0] }
+                .filter { $0.agentCLI != .none }
+                .max { (focusedAt[$0.id] ?? .distantPast) < (focusedAt[$1.id] ?? .distantPast) }
+        }
+        if let tab = activeTab, let pane = latest(tab.rootNode.allTerminalPaneIDs) { return pane }
+        return latest(tabs(in: state.activeSpaceID).flatMap { $0.rootNode.allTerminalPaneIDs })
+    }
+
+    /// "Claude 2" when a tab has two Claudes, else the pane's own name.
+    public func numberedName(of paneID: String) -> String {
+        guard let tab = state.tabs.first(where: { $0.rootNode.allTerminalPaneIDs.contains(paneID) }) else {
+            return state.panes[paneID]?.displayName ?? "Terminal"
+        }
+        return paneNames(in: tab)[paneID] ?? state.panes[paneID]?.displayName ?? "Terminal"
     }
 
     public func focusedTerminalPane() -> PaneMetadata? {

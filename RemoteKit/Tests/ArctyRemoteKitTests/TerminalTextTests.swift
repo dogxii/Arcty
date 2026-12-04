@@ -20,6 +20,13 @@ import Testing
         #expect(lines[0].runs[1].style.background == .palette(12))
     }
 
+    @Test func cursorMovesBecomeSpaces() {
+        // What `zmx history --vt` writes for cells an agent skipped over instead of printing.
+        let lines = TerminalText.parse("an\u{1B}[1Cerror\u{1B}[3C\u{1B}[1mselected\u{1B}[0m\u{1B}[23Gend\u{1B}[C!")
+        #expect(lines[0].text == "an error   selected   end !")
+        #expect(lines[0].runs.first { $0.text.contains("selected") }?.style.bold == true)
+    }
+
     @Test func keepsBackgroundPaddedRuns() {
         let lines = TerminalText.parse("\u{1B}[44m  hi  \u{1B}[0m   ")
         #expect(lines[0].text == "  hi  ")

@@ -259,15 +259,18 @@ public final class TerminalSurfaceView: NSView {
     }
 
     @objc public func copy(_ sender: Any?) {
-        guard let surface else { return }
+        guard let str = selectionText() else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(str, forType: .string)
+    }
+
+    /// The selected text, or nil when nothing is selected.
+    public func selectionText() -> String? {
+        guard let surface, ghostty_surface_has_selection(surface) else { return nil }
         var text = ghostty_text_s()
-        guard ghostty_surface_read_selection(surface, &text) else { return }
+        guard ghostty_surface_read_selection(surface, &text) else { return nil }
         defer { ghostty_surface_free_text(surface, &text) }
-        if let ptr = text.text {
-            let str = String(cString: ptr)
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(str, forType: .string)
-        }
+        return Self.string(text)
     }
 
     /// Edit ▸ Select All (⌘A) in the terminal.
@@ -296,11 +299,7 @@ public final class TerminalSurfaceView: NSView {
     public override func accessibilityValue() -> Any? { exposesText ? (visibleText() ?? "") : nil }
 
     public override func accessibilitySelectedText() -> String? {
-        guard exposesText, let surface, ghostty_surface_has_selection(surface) else { return nil }
-        var text = ghostty_text_s()
-        guard ghostty_surface_read_selection(surface, &text) else { return nil }
-        defer { ghostty_surface_free_text(surface, &text) }
-        return Self.string(text)
+        exposesText ? selectionText() : nil
     }
 
     public override func accessibilityNumberOfCharacters() -> Int {
@@ -341,6 +340,14 @@ public final class TerminalSurfaceView: NSView {
         }
         let hasSelection = surface.map { ghostty_surface_has_selection($0) } ?? false
         add("Copy", #selector(copy(_:)), enabled: hasSelection)
+        // Names the agent it goes to ("Send Selection to Claude 2"); absent with no agent open.
+        if let target = WorkspaceStore.shared.agentTarget() {
+            let name = WorkspaceStore.shared.numberedName(of: target.id)
+            let item = NSMenuItem(title: "Send Selection to \(name)", action: Selector(("sendSelectionToAgent:")), keyEquivalent: "")
+            item.target = nil // up the responder chain to the window controller
+            item.isEnabled = hasSelection
+            menu.addItem(item)
+        }
         add("Paste", #selector(paste(_:)), enabled: NSPasteboard.general.string(forType: .string) != nil || NSImage.canInit(with: .general))
         add("Select All", #selector(selectAll(_:)), enabled: surface != nil)
         menu.addItem(.separator())

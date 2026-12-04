@@ -9,6 +9,8 @@ public enum RemoteProtocol {
     public static let defaultPort: UInt16 = 47821
     /// Upper bound for one frame (a full screen with colors is ~30 KB).
     public static let maxFrameSize = 4 << 20
+    /// Largest image the phone sends (base64 in JSON must still fit a frame).
+    public static let maxImageSize = 2_500_000
 }
 
 // MARK: - Models (what the Mac's sidebar shows)
@@ -77,10 +79,26 @@ public struct RemotePane: Codable, Sendable, Equatable, Identifiable {
 public struct RemoteState: Codable, Sendable, Equatable {
     public var spaces: [RemoteSpace]
     public var panes: [RemotePane]
+    /// The Mac's terminal colors, so screens look the same on the phone (nil from older Macs).
+    public var theme: RemoteTheme?
 
-    public init(spaces: [RemoteSpace], panes: [RemotePane]) {
+    public init(spaces: [RemoteSpace], panes: [RemotePane], theme: RemoteTheme? = nil) {
         self.spaces = spaces
         self.panes = panes
+        self.theme = theme
+    }
+}
+
+/// Terminal colors as "#RRGGBB": background, foreground and ANSI 0–15.
+public struct RemoteTheme: Codable, Sendable, Equatable {
+    public var background: String
+    public var foreground: String
+    public var ansi: [String]
+
+    public init(background: String, foreground: String, ansi: [String]) {
+        self.background = background
+        self.foreground = foreground
+        self.ansi = ansi
     }
 }
 
@@ -157,6 +175,9 @@ public enum ClientMessage: Codable, Sendable, Equatable {
     /// Type text into a pane (sent as-is; add `.enter` to submit).
     case input(paneID: String, text: String)
     case key(paneID: String, key: RemoteKey)
+    /// A photo for the agent: the Mac saves it and types its path into the pane (JPEG or PNG,
+    /// at most `maxImageSize`).
+    case image(paneID: String, data: Data)
     case ping
 }
 

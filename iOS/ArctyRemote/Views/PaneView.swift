@@ -1,4 +1,5 @@
 import ArctyRemoteKit
+import PhotosUI
 import SwiftUI
 
 /// One pane: its live screen, one-tap answers to the menu it shows, the keys a phone lacks,
@@ -22,6 +23,9 @@ struct PaneView: View {
     private var screen: PaneScreen? { connection.screens[paneID] }
     private var prompt: ScreenPrompt? { pane?.agent.isEmpty == false ? screen?.prompt : nil }
     private var online: Bool { connection.canSend }
+    private var palette: TerminalPalette { TerminalPalette(connection.state?.theme) }
+    /// Width the terminal text has, for separators drawn across it.
+    @State private var screenWidth: CGFloat = 360
 
     var body: some View {
         let prompt = self.prompt
@@ -40,13 +44,17 @@ struct PaneView: View {
                 if connection.press(key, in: paneID) { sentTick += 1 } else { failedTick += 1 }
             }
             .disabled(!online)
-            Composer(placeholder: placeholder, focused: $composing) { text in
+            Composer(placeholder: placeholder, focused: $composing, sendImage: { data in
+                let sent = connection.sendImage(data, to: paneID)
+                if sent { sentTick += 1 } else { failedTick += 1 }
+                return sent
+            }) { text in
                 let sent = connection.send(text, submit: true, to: paneID)
                 if sent { sentTick += 1 } else { failedTick += 1 }
                 return sent
             }
         }
-        .background(Theme.terminalBackground)
+        .background(palette.background)
         .safeAreaInset(edge: .top, spacing: 0) {
             if !online, pane != nil { OfflineStrip(connection: connection) }
         }
@@ -56,7 +64,7 @@ struct PaneView: View {
         .animation(.snappy, value: online)
         .navigationBarTitleDisplayMode(.inline)
         // Solid bar: terminal text scrolling under a translucent title is hard to read.
-        .toolbarBackground(Theme.terminalBackground, for: .navigationBar)
+        .toolbarBackground(palette.background, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .principal) { header }
@@ -79,6 +87,13 @@ struct PaneView: View {
             AccessibilityNotification.Announcement(String(localized: "\(AgentInfo.name(pane.agent)) is asking: \(prompt?.question ?? String(localized: "choose an option"))")).post()
         }
         #if DEBUG
+        .task {
+            // Simulator testing: `ARCTY_DEBUG_IMAGE=<path>` sends that picture as if picked.
+            guard let path = ProcessInfo.processInfo.environment["ARCTY_DEBUG_IMAGE"],
+                  let data = FileManager.default.contents(atPath: path) else { return }
+            try? await Task.sleep(for: .seconds(2))
+            if let jpeg = PhotoPreparation.jpeg(from: data) { _ = connection.sendImage(jpeg, to: paneID) }
+        }
         .task {
             // Simulator testing: `ARCTY_DEBUG_PICK=<n>` taps choice n once the menu shows.
             guard let n = ProcessInfo.processInfo.environment["ARCTY_DEBUG_PICK"].flatMap(Int.init) else { return }
@@ -123,7 +138,13 @@ struct PaneView: View {
     private var screenView: some View {
         ScrollView {
             if let screen {
-                TerminalScreen(lines: screen.lines, fontSize: terminalSize)
+                TerminalScreen(
+                    lines: screen.display,
+                    fontSize: terminalSize,
+                    palette: palette,
+                    // One short: a separator that comes out a hair too wide wraps a stray dash.
+                    columns: Int((screenWidth - 24) / (terminalSize * TerminalScreen.advance)) - 1
+                )
                     .equatable()
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
@@ -134,6 +155,7 @@ struct PaneView: View {
         .defaultScrollAnchor(.bottom)
         .scrollDismissesKeyboard(.interactively)
         .frame(maxHeight: .infinity)
+        .onGeometryChange(for: CGFloat.self, of: \.size.width) { screenWidth = $0 }
     }
 
     private var terminalSize: CGFloat {
@@ -150,14 +172,44 @@ struct PaneView: View {
 private struct Composer: View {
     let placeholder: String
     var focused: FocusState<Bool>.Binding
+    /// A photo for the agent (JPEG); false when offline.
+    let sendImage: (Data) -> Bool
     /// Sends; false when offline, and the text stays for another try.
     let send: (String) -> Bool
 
     @State private var draft = ""
+    @State private var photo: PhotosPickerItem?
+    @State private var preparingPhoto = false
     @ScaledMetric(relativeTo: .body) private var sendSize: CGFloat = 32
+    @ScaledMetric(relativeTo: .body) private var attachSize: CGFloat = 22
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 4) {
+            // The Mac saves the photo and pastes its path, which agents attach as an image.
+            PhotosPicker(selection: $photo, matching: .images) {
+                Group {
+                    if preparingPhoto {
+                        ProgressView()
+                    } else {
+                        Image(systemName: "photo")
+                            .font(.system(size: attachSize))
+                    }
+                }
+                .frame(minWidth: 44, minHeight: 44)
+            }
+            .disabled(preparingPhoto)
+            .accessibilityLabel("Attach Photo")
+            .onChange(of: photo) { _, item in
+                guard let item else { return }
+                preparingPhoto = true
+                Task {
+                    let data = try? await item.loadTransferable(type: Data.self)
+                    let jpeg = await Task.detached(priority: .userInitiated) { data.flatMap(PhotoPreparation.jpeg) }.value
+                    if let jpeg { _ = sendImage(jpeg) }
+                    preparingPhoto = false
+                    photo = nil
+                }
+            }
             TextField(placeholder, text: $draft, axis: .vertical)
                 .lineLimit(1...5)
                 .focused(focused)
@@ -342,5 +394,22 @@ private struct KeyBar: View {
             .padding(.horizontal, 12)
         }
         .background(.bar)
+    }
+}
+
+enum PhotoPreparation {
+    /// At most 2048 px on the long side as JPEG, smaller until it fits a message: plenty for an
+    /// agent to read a screenshot, a fraction of a 12 MP photo.
+    nonisolated static func jpeg(from data: Data) -> Data? {
+        guard let image = UIImage(data: data) else { return nil }
+        for (side, quality) in [(2048.0, 0.85), (1600.0, 0.75), (1200.0, 0.65)] {
+            let scale = min(1, side / max(image.size.width, image.size.height))
+            let size = CGSize(width: (image.size.width * scale).rounded(), height: (image.size.height * scale).rounded())
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            let resized = UIGraphicsImageRenderer(size: size, format: format).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
+            if let jpeg = resized.jpegData(compressionQuality: quality), jpeg.count <= RemoteProtocol.maxImageSize { return jpeg }
+        }
+        return nil
     }
 }

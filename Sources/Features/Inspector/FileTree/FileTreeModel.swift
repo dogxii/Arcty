@@ -17,7 +17,10 @@ final class FileTreeModel: ObservableObject {
 
     @Published private(set) var rows: [Row] = []
     @Published private(set) var root: URL?
-    @Published var selected: URL?
+    @Published var selected: URL? {
+        // For prompts' {{file}}.
+        didSet { WorkspaceStore.shared.selectedFileInFiles = selected }
+    }
     /// Bumped when loaded folder contents change, so views that read `images(in:)` refresh.
     @Published private(set) var contentVersion = 0
     /// A revealed row the tree should scroll to once it is on screen and loaded.
