@@ -130,38 +130,30 @@ public struct SidebarView: View {
 
     // MARK: - Pieces
 
-    /// Spaces across the top. All named while they fit; when they don't, the current one keeps
-    /// its name and the others become their color dots (in order, one click away, name on
-    /// hover), and "+" becomes a menu of every space with New Space at the bottom. No
-    /// scrolling sideways to find one.
+    /// Spaces across the top, by name, never scrolling sideways. While they all fit, "+" makes a
+    /// new one. When they don't, as many as fit stay (the current one and its neighbours, so
+    /// the strip keeps its order) and "+" opens a menu of every space with New Space at the
+    /// bottom.
     private func spacesStrip(palette p: ThemeEngine.Palette) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: DS.Space.xs) {
-                HStack(spacing: DS.Space.xxs) {
-                    ForEach(store.state.spaces) { space in spacePill(space, palette: p) }
-                }
-                Spacer(minLength: 0)
-                newSpaceButton(palette: p)
-            }
-            // As many of the other spaces as fit, as dots, nearest the current one first (so
-            // the strip keeps its order); every space is in the menu either way.
-            ForEach(Array(stride(from: max(0, store.state.spaces.count - 1), through: 0, by: -1)), id: \.self) { dots in
+        let others = max(0, store.state.spaces.count - 1)
+        return ViewThatFits(in: .horizontal) {
+            ForEach(Array(stride(from: others, through: 0, by: -1)), id: \.self) { shown in
                 HStack(spacing: DS.Space.xs) {
                     HStack(spacing: DS.Space.xxs) {
-                        ForEach(spacesAround(keeping: dots)) { space in
-                            if space.id == store.state.activeSpaceID {
-                                spacePill(space, palette: p, compact: true)
-                            } else {
-                                spaceDot(space, palette: p)
-                            }
+                        ForEach(spacesAround(keeping: shown)) { space in
+                            spacePill(space, palette: p, compact: shown < others)
                         }
                     }
                     Spacer(minLength: 0)
-                    spacesMenu(palette: p)
+                    if shown == others {
+                        newSpaceButton(palette: p)
+                    } else {
+                        spacesMenu(palette: p)
+                    }
                 }
             }
         }
-        // Top flush with the terminal card; "+" (or the menu) in the rows' trailing column.
+        // Top flush with the terminal card; "+" in the rows' trailing column.
         .padding(.leading, DS.Sidebar.inset)
         .padding(.trailing, DS.Sidebar.inset + DS.Sidebar.rowPadding)
         .padding(.bottom, DS.Space.md)
@@ -181,7 +173,7 @@ public struct SidebarView: View {
         (NSColor(hex: space.accentHex) ?? p.accent).swiftUIColor
     }
 
-    /// `compact` beside dots: tighter, a long name cut short, so the dots get the room.
+    /// `compact` when not every space fits: tighter, a long name cut short, so more fit.
     private func spacePill(_ space: Space, palette p: ThemeEngine.Palette, compact: Bool = false) -> some View {
         let isSelected = space.id == store.state.activeSpaceID
         return Button {
@@ -213,8 +205,8 @@ public struct SidebarView: View {
         .contextMenu { spaceActions(space) }
     }
 
-    /// A name cut to about 14 Latin letters (a CJK character counts twice), for the pill that
-    /// sits beside dots: a short name keeps its own width.
+    /// A name cut to about 14 Latin letters (a CJK character counts twice), for compact pills:
+    /// a short name keeps its own width.
     private static func short(_ name: String) -> String {
         var width = 0
         var out = ""
@@ -224,23 +216,6 @@ public struct SidebarView: View {
             out.append(ch)
         }
         return out
-    }
-
-    /// A space that doesn't fit by name: its color, its name on hover.
-    private func spaceDot(_ space: Space, palette p: ThemeEngine.Palette) -> some View {
-        Button {
-            withAnimation(DS.spring) { store.selectSpace(space.id) }
-        } label: {
-            Circle()
-                .fill(spaceColor(space, p))
-                .frame(width: 8, height: 8)
-                .frame(width: 14, height: DS.Sidebar.sectionHeaderHeight)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(PressableStyle())
-        .help(space.name)
-        .accessibilityLabel(space.name)
-        .contextMenu { spaceActions(space) }
     }
 
     private func newSpaceButton(palette p: ThemeEngine.Palette) -> some View {
@@ -254,42 +229,28 @@ public struct SidebarView: View {
         .accessibilityLabel("New Space from Folder")
     }
 
-    /// Every space by name (the current one checked), then New Space.
+    /// "+" when not every space fits: the same button, opening a menu of every space by name
+    /// (the current one checked), then New Space.
     private func spacesMenu(palette p: ThemeEngine.Palette) -> some View {
-        Menu {
-            Picker("Spaces", selection: Binding(
-                get: { store.state.activeSpaceID },
-                set: { id in withAnimation(DS.spring) { store.selectSpace(id) } }
-            )) {
-                ForEach(store.state.spaces) { space in
-                    Label {
-                        Text(space.name)
-                    } icon: {
-                        Image(nsImage: Self.dot(space.accentHex))
-                    }
-                    .tag(space.id)
-                }
-            }
-            .pickerStyle(.inline)
-            .labelsHidden()
-            Divider()
-            Button("New Space from Folder…", action: onCreateSpace)
+        Button {
+            SpacesMenu.show(
+                spaces: store.state.spaces,
+                current: store.state.activeSpaceID,
+                select: { id in withAnimation(DS.spring) { store.selectSpace(id) } },
+                newSpace: onCreateSpace
+            )
         } label: {
-            Image(systemName: "chevron.down")
-                .font(.system(size: 10, weight: .semibold))
+            Image(systemName: "plus")
+                .font(.system(size: 11, weight: .medium))
                 .frame(width: DS.Sidebar.iconColumn, height: DS.Sidebar.iconColumn)
-                .contentShape(Rectangle())
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .foregroundColor(p.textSecondary.swiftUIColor)
-        .help("All Spaces")
-        .accessibilityLabel("All Spaces")
+        .buttonStyle(GhostButtonStyle(palette: p))
+        .help("All Spaces, New Space")
+        .accessibilityLabel("Spaces")
     }
 
     /// A colored dot for menus, which draw SF Symbols in one color.
-    private static func dot(_ hex: String) -> NSImage {
+    static func dot(_ hex: String) -> NSImage {
         let image = NSImage(size: NSSize(width: 10, height: 10), flipped: false) { rect in
             (NSColor(hex: hex) ?? .systemBlue).setFill()
             NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1)).fill()
@@ -1239,4 +1200,40 @@ private struct ReopenHint: View {
             if !Task.isCancelled { visible = false }
         }
     }
+}
+
+/// The menu behind "+" when not every space fits in the strip: opens under the click.
+@MainActor
+enum SpacesMenu {
+    private final class Handler: NSObject {
+        let action: () -> Void
+        init(_ action: @escaping () -> Void) { self.action = action }
+        @objc func run() { action() }
+    }
+
+    static func show(spaces: [Space], current: String, select: @escaping (String) -> Void, newSpace: @escaping () -> Void) {
+        guard let event = NSApp.currentEvent, let window = event.window, let content = window.contentView else { return }
+        let menu = NSMenu()
+        var handlers: [Handler] = []
+        func item(_ title: String, image: NSImage? = nil, on: Bool = false, _ action: @escaping () -> Void) {
+            let handler = Handler(action)
+            handlers.append(handler)
+            let item = NSMenuItem(title: title, action: #selector(Handler.run), keyEquivalent: "")
+            item.target = handler
+            item.image = image
+            item.state = on ? .on : .off
+            menu.addItem(item)
+        }
+        for space in spaces {
+            item(space.name, image: SidebarView.dot(space.accentHex), on: space.id == current) { select(space.id) }
+        }
+        menu.addItem(.separator())
+        item("New Space from Folder…", newSpace)
+        // The menu doesn't own its targets: keep them for as long as it is open.
+        objc_setAssociatedObject(menu, &handlersKey, handlers, .OBJC_ASSOCIATION_RETAIN)
+        let point = content.convert(event.locationInWindow, from: nil)
+        menu.popUp(positioning: nil, at: point, in: content)
+    }
+
+    nonisolated(unsafe) private static var handlersKey = 0
 }
