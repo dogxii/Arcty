@@ -13,17 +13,9 @@ struct PastSession: Identifiable, Equatable, Sendable {
     var id: String { "\(agent.rawValue):\(sessionID)" }
 
     /// The shell line that brings it back.
-    var resumeCommand: String? {
-        guard let exe = agent.executable else { return nil }
-        let id = "'" + sessionID.replacingOccurrences(of: "'", with: "'\\''") + "'"
-        switch agent {
-        case .claude: return "\(exe) --resume \(id)"
-        case .codex: return "\(exe) resume \(id)"
-        case .opencode: return "\(exe) --session \(id)"
-        case .agy: return "\(exe) --conversation \(id)"
-        default: return nil
-        }
-    }
+    var resumeCommand: String? { agent.resumeCommand(sessionID: sessionID) }
+
+    var ref: AgentSessionRef { AgentSessionRef(agent: agent, sessionID: sessionID, title: title) }
 }
 
 /// Conversations agents keep on disk, read where each one stores them. Read-only and local:
@@ -281,6 +273,19 @@ enum AgentSessionHistory {
 }
 
 extension AgentCLI {
+    /// The shell line resuming one of this agent's conversations, or nil when it can't.
+    func resumeCommand(sessionID: String) -> String? {
+        guard let exe = executable else { return nil }
+        let id = "'" + sessionID.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        switch self {
+        case .claude: return "\(exe) --resume \(id)"
+        case .codex: return "\(exe) resume \(id)"
+        case .opencode: return "\(exe) --session \(id)"
+        case .agy: return "\(exe) --conversation \(id)"
+        default: return nil
+        }
+    }
+
     /// Starts this agent on its most recent conversation in the current folder, or nil when it
     /// can't.
     var continueCommand: String? {

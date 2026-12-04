@@ -12,6 +12,19 @@ public enum AgentCLI: String, Codable, Sendable {
     case amp
 }
 
+/// A saved conversation of an agent CLI: enough to resume it.
+public struct AgentSessionRef: Codable, Equatable, Sendable {
+    public var agent: AgentCLI
+    public var sessionID: String
+    public var title: String
+
+    public init(agent: AgentCLI, sessionID: String, title: String) {
+        self.agent = agent
+        self.sessionID = sessionID
+        self.title = title
+    }
+}
+
 public enum AgentState: String, Codable, Sendable {
     case idle
     case running
@@ -77,6 +90,9 @@ public struct PaneMetadata: Codable, Equatable, Identifiable, Sendable {
     public var agentTitle: String?
     /// Set when an agent finished or started waiting while the pane was out of sight.
     public var needsAttention: Bool
+    /// The conversation the pane's agent is having, so it can be resumed if the pane's session
+    /// dies under it (a restart of the Mac). Cleared when the agent exits.
+    public var agentSession: AgentSessionRef?
 
     // Runtime-only state below: derived by AgentProcessMonitor / Ghostty callbacks, never persisted.
 
@@ -96,7 +112,7 @@ public struct PaneMetadata: Codable, Equatable, Identifiable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, zmxSessionName, title, cwd, gitBranch, agentCLI, lastActiveAt, initialCommand
-        case customName, needsAttention, agentTitle
+        case customName, needsAttention, agentTitle, agentSession
     }
 
     public init(
@@ -130,6 +146,7 @@ public struct PaneMetadata: Codable, Equatable, Identifiable, Sendable {
         customName = try c.decodeIfPresent(String.self, forKey: .customName)
         needsAttention = try c.decodeIfPresent(Bool.self, forKey: .needsAttention) ?? false
         agentTitle = try c.decodeIfPresent(String.self, forKey: .agentTitle)
+        agentSession = try? c.decodeIfPresent(AgentSessionRef.self, forKey: .agentSession)
     }
 
     public var activity: PaneActivity {
@@ -355,6 +372,9 @@ public final class WorkspaceStore: ObservableObject {
     /// one you haven't touched in an hour. The focused pane's entry is refreshed as it loses focus.
     private var focusedAt: [String: Date] = [:]
     private var lastFocusedPaneID: String?
+    /// Conversations whose pane lost its session (the Mac restarted): pane ID → conversation.
+    /// The pane offers to resume it. Runtime only.
+    @Published public var interruptedConversations: [String: AgentSessionRef] = [:]
     /// The file selected in the Inspector's Files tab, for prompts' `{{file}}` (runtime only).
     public var selectedFileInFiles: URL?
 

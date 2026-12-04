@@ -298,6 +298,13 @@ public final class MainWindowController: NSWindowController {
             }
             .store(in: &cancellables)
 
+        store.$interruptedConversations
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.updatePaneHeaders()
+            }
+            .store(in: &cancellables)
+
         // objectWillChange fires before the value is stored: apply on the next turn.
         ArctySettings.shared.objectWillChange
             .receive(on: DispatchQueue.main)
@@ -561,6 +568,26 @@ public final class MainWindowController: NSWindowController {
 
     private func updatePaneHeaders() {
         guard let tab = store.activeTab else { return }
+        // A conversation cut off when the pane's session died: offer it back in that pane.
+        var interrupted: [String: (AgentSessionRef, String)] = [:]
+        for leafID in tab.rootNode.allLeafIDs {
+            if case .terminal(let paneID) = tab.rootNode.content(forLeafID: leafID),
+               let ref = store.interruptedConversations[paneID] {
+                interrupted[leafID] = (ref, paneID)
+            }
+        }
+        splitContainer.updateInterrupted(
+            interrupted.mapValues(\.0),
+            resume: { [weak self] leafID in
+                guard let paneID = interrupted[leafID]?.1 else { return }
+                self?.store.resumeInterrupted(paneID: paneID)
+                self?.focusActiveTerminal()
+            },
+            dismiss: { [weak self] leafID in
+                guard let paneID = interrupted[leafID]?.1 else { return }
+                self?.store.dismissInterrupted(paneID: paneID)
+            }
+        )
         guard ArctySettings.shared.showPaneHeaders else {
             splitContainer.updateHeaders([:])
             return
@@ -841,6 +868,16 @@ public final class MainWindowController: NSWindowController {
         if step == "split" { splitHorizontal() }
         if step == "sidebar" { toggleSidebar() }
         if step == "omnibar" { toggleOmnibar(initialQuery: "") }
+        if step == "keeper" {
+            ConversationKeeper.track()
+        }
+        if step == "interrupted" {
+            let panes = store.state.panes.values.map { "\($0.id.prefix(8)) agent=\($0.agentCLI.rawValue) session=\($0.agentSession?.sessionID.prefix(8) ?? "-")" }
+            FileHandle.standardError.write(Data("  panes: \(panes.joined(separator: "; "))\n  interrupted: \(store.interruptedConversations.mapValues { "\($0.agent.rawValue) \($0.title.prefix(30))" })\n".utf8))
+        }
+        if step == "resumeinterrupted", let paneID = store.interruptedConversations.keys.first {
+            store.resumeInterrupted(paneID: paneID)
+        }
         if step == "responder" {
             let name = window?.firstResponder.map { String(describing: type(of: $0)) } ?? "nil"
             FileHandle.standardError.write(Data("  responder=\(name) omnibar=\(isOmnibarVisible)\n".utf8))
