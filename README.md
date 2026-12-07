@@ -91,6 +91,7 @@ A companion iPhone app that shows every agent on your Mac, which one needs you, 
 
 - **Pairing:** scan a QR code in **Settings › iPhone**. Only phones you pair can connect, and you can remove them one by one.
 - **Connection:** on the same Wi-Fi the phone connects to your Mac directly. From anywhere else it can use [Tailscale](https://tailscale.com), if both devices are on it, or your own relay, which you deploy on Cloudflare's free plan with one click (**Settings › iPhone › Set Up on Cloudflare…**, or [here](relay/README.md)). The relay only passes the end-to-end encrypted connection along, so it can't read or change anything.
+- **Alerts:** the phone tells you when an agent needs you or is done, and its icon badge counts them. Until Arcty has a push service, it hears from your Mac only while the app is open, for half a minute after you leave it, and in occasional background checks.
 - **Availability:** the app isn't on the App Store yet. Build it from [`iOS/`](docs/remote/PLAN.md#ios-app).
 
 ### Terminal

@@ -140,6 +140,11 @@ public struct RemoteChatItem: Codable, Sendable, Equatable, Identifiable {
         case tool
         /// Something that happened rather than was said: "Interrupted".
         case note
+
+        /// A role from a newer Mac shows as a note rather than dropping the whole chat.
+        public init(from decoder: Decoder) throws {
+            self = Role(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .note
+        }
     }
 
     /// Stable across updates (the line's position in the transcript).

@@ -24,6 +24,11 @@ struct HelloAndRelayTests {
         #expect(PairingLink(url: direct.url)?.relay == nil)
     }
 
+    @Test func unknownChatRoleDecodesAsNote() throws {
+        let json = Data(#"{"id":"1","role":"summary","text":"x"}"#.utf8)
+        #expect(try JSONDecoder().decode(RemoteChatItem.self, from: json).role == .note)
+    }
+
     @Test func featuresAndNewMessagesRoundTrip() throws {
         let hello = ServerHello(macID: "mac", macName: "Mac", appVersion: "1", features: [RemoteFeature.tabs, RemoteFeature.chat])
         #expect(try RemoteCoding.decode(ServerHello.self, from: RemoteCoding.encode(hello)).features == ["tabs", "chat"])

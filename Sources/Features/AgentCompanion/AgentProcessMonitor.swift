@@ -204,6 +204,7 @@ public final class AgentProcessMonitor {
         }
         // Forget panes that were closed.
         screenSignals = screenSignals.filter { live.contains($0.key) }
+        agentPIDs = agentPIDs.filter { live.contains($0.key) }
         workingSince = workingSince.filter { live.contains($0.key) }
         agentNotifiedAt = agentNotifiedAt.filter { live.contains($0.key) && Date().timeIntervalSince($0.value) < 60 }
     }
