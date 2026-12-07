@@ -21,6 +21,16 @@
         }
       }
     },
+    "%@ is working": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 正在工作"
+          }
+        }
+      }
+    },
     "%@ needs you": {
       "localizations": {
         "zh-Hans": {
@@ -47,6 +57,16 @@
     "%lld": {
       "shouldTranslate": false
     },
+    "%lld more steps": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "另外 %lld 步"
+          }
+        }
+      }
+    },
     "Arcty Remote talks only to Macs you pair, end-to-end encrypted. It collects no data. Agent logos are trademarks of their owners.": {
       "localizations": {
         "zh-Hans": {
@@ -63,6 +83,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "GitHub 上的 Arcty"
+          }
+        }
+      }
+    },
+    "Attach Photo": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "附加照片"
           }
         }
       }
@@ -133,6 +163,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "取消"
+          }
+        }
+      }
+    },
+    "Close": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭"
+          }
+        }
+      }
+    },
+    "Close Tab": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭标签页"
+          }
+        }
+      }
+    },
+    "Close “%@”?": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要关闭“%@”吗？"
           }
         }
       }
@@ -347,12 +407,42 @@
         }
       }
     },
+    "It shows up here once %@ saves it, usually after your first message.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 保存对话后就会显示在这里，通常是在你发出第一条消息之后。"
+          }
+        }
+      }
+    },
     "It was closed on your Mac. Go back to see your other agents.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "它已在 Mac 上关闭。返回即可查看其他 Agent。"
+          }
+        }
+      }
+    },
+    "Its tab on your Mac closes, with %lld more panes in it. Running processes keep going for a while, and ⇧⌘T on the Mac brings the tab back.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac 上它所在的标签页会关闭，里面另外的 %lld 个窗格也会一起关闭。正在运行的进程会继续运行一段时间，在 Mac 上按 ⇧⌘T 可以恢复这个标签页。"
+          }
+        }
+      }
+    },
+    "Its tab on your Mac closes. Running processes keep going for a while, and ⇧⌘T on the Mac brings the tab back.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac 上它所在的标签页会关闭。正在运行的进程会继续运行一段时间，在 Mac 上按 ⇧⌘T 可以恢复这个标签页。"
           }
         }
       }
@@ -437,12 +527,42 @@
         }
       }
     },
+    "New Tab": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建标签页"
+          }
+        }
+      }
+    },
+    "No Conversation Yet": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还没有对话"
+          }
+        }
+      }
+    },
     "No Tabs Open": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "没有打开的标签页"
+          }
+        }
+      }
+    },
+    "No messages yet.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还没有消息。"
           }
         }
       }
@@ -503,6 +623,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "在 Mac 上的 Arcty 里打开标签页，就会显示在这里。"
+          }
+        }
+      }
+    },
+    "Opens a new tab in Arcty on your Mac, in the folder new tabs use there.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 Mac 上的 Arcty 中打开新标签页，使用那里新标签页的默认文件夹。"
           }
         }
       }
@@ -707,6 +837,26 @@
         }
       }
     },
+    "Show Chat": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示聊天"
+          }
+        }
+      }
+    },
+    "Show Terminal": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示终端"
+          }
+        }
+      }
+    },
     "Smaller Text": {
       "localizations": {
         "zh-Hans": {
@@ -717,12 +867,62 @@
         }
       }
     },
+    "Space": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "空间"
+          }
+        }
+      }
+    },
+    "Start": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启动"
+          }
+        }
+      }
+    },
+    "Stop": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止"
+          }
+        }
+      }
+    },
     "Tab": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "Tab"
+          }
+        }
+      }
+    },
+    "Tap + to start an agent on your Mac.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "轻点 + 在 Mac 上启动一个智能体。"
+          }
+        }
+      }
+    },
+    "Terminal": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "终端"
           }
         }
       }

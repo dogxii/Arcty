@@ -23,6 +23,12 @@ final class MacConnection: ObservableObject, Identifiable {
     @Published private(set) var macName: String
     /// Last error message from the Mac ("That pane is gone."), shown briefly.
     @Published var notice: String?
+    /// What the Mac can do beyond the first protocol version (`RemoteFeature`).
+    @Published private(set) var features: Set<String> = []
+    /// Conversations of panes shown as a chat.
+    @Published private(set) var chats: [String: RemoteChat] = [:]
+    /// The pane of a tab this phone just opened, to show it.
+    @Published var openedPane: String?
 
     /// Updated when the Mac reports new addresses or relay details.
     private(set) var mac: PairedMac
@@ -31,6 +37,7 @@ final class MacConnection: ObservableObject, Identifiable {
 
     private var channel: SecureChannel?
     private var watched: String?
+    private var watchedChat: String?
     private var wanted = false
     private var retryTask: Task<Void, Never>?
     private var pingTask: Task<Void, Never>?
@@ -98,6 +105,7 @@ final class MacConnection: ObservableObject, Identifiable {
                 if mine == attempt, self.channel == nil { status = .offline }
                 return
             }
+            features = Set(server.features ?? [])
             attach(channel)
             macName = server.macName
             var updated = mac
@@ -131,6 +139,7 @@ final class MacConnection: ObservableObject, Identifiable {
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.closed(channel) } }
         })
         if let watched { channel.send(ClientMessage.watch(paneID: watched)) }
+        if let watchedChat, features.contains(RemoteFeature.chat) { channel.send(ClientMessage.watchChat(paneID: watchedChat)) }
         pingTask?.cancel()
         pingTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -172,6 +181,9 @@ final class MacConnection: ObservableObject, Identifiable {
             if screens.keys.contains(where: { !alive.contains($0) }) {
                 screens = screens.filter { alive.contains($0.key) }
             }
+            if chats.keys.contains(where: { !alive.contains($0) }) {
+                chats = chats.filter { alive.contains($0.key) }
+            }
         case .screen(let screen):
             guard screens[screen.paneID]?.vt != screen.vt else { return }
             screens[screen.paneID] = PaneScreen(screen, revision: (screens[screen.paneID]?.revision ?? 0) + 1)
@@ -180,6 +192,10 @@ final class MacConnection: ObservableObject, Identifiable {
             AccessibilityNotification.Announcement(text).post()
         case .pong:
             break
+        case .opened(let paneID):
+            openedPane = paneID
+        case .chat(let chat):
+            if chats[chat.paneID] != chat { chats[chat.paneID] = chat }
         }
     }
 
@@ -197,6 +213,34 @@ final class MacConnection: ObservableObject, Identifiable {
         } else {
             channel?.send(ClientMessage.watch(paneID: paneID))
         }
+    }
+
+    /// Stream this pane's conversation while it is shown as a chat (nil: stop).
+    func watchChat(_ paneID: String?) {
+        guard watchedChat != paneID else { return }
+        watchedChat = paneID
+        guard features.contains(RemoteFeature.chat) else { return }
+        channel?.send(ClientMessage.watchChat(paneID: paneID))
+    }
+
+    func unwatchChat(_ paneID: String) {
+        if watchedChat == paneID { watchChat(nil) }
+    }
+
+    /// A new tab on the Mac running `agent` (empty: a shell); `openedPane` tells which pane it is.
+    @discardableResult
+    func newTab(in spaceID: String?, agent: String) -> Bool {
+        guard let channel, features.contains(RemoteFeature.tabs) else { return false }
+        channel.send(ClientMessage.newTab(spaceID: spaceID, agent: agent))
+        return true
+    }
+
+    /// Closes a tab like ⌘W on the Mac (⇧⌘T there brings it back).
+    @discardableResult
+    func closeTab(_ tabID: String) -> Bool {
+        guard let channel, features.contains(RemoteFeature.tabs) else { return false }
+        channel.send(ClientMessage.closeTab(tabID: tabID))
+        return true
     }
 
     /// Whether input can reach the Mac right now.

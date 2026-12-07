@@ -7,6 +7,8 @@ struct HomeView: View {
     @EnvironmentObject private var library: MacLibrary
     @State private var path: [String] = []
     @State private var showSettings = false
+    @State private var showNewTab = false
+    @State private var closing: RemotePane?
 
     private var panes: [RemotePane] { connection.state?.panes ?? [] }
     private var needsYou: [RemotePane] { panes.filter { $0.activity.needsYou } }
@@ -21,6 +23,7 @@ struct HomeView: View {
                     Section {
                         ForEach(needsYou) { pane in
                             NavigationLink(value: pane.id) { NeedsYouRow(pane: pane) }
+                                .swipeActions(edge: .trailing, allowsFullSwipe: false) { closeButton(pane) }
                         }
                     } header: {
                         Label("Needs you", systemImage: "bell.badge.fill")
@@ -34,6 +37,7 @@ struct HomeView: View {
                         Section {
                             ForEach(rows) { pane in
                                 NavigationLink(value: pane.id) { PaneRow(pane: pane) }
+                                    .swipeActions(edge: .trailing, allowsFullSwipe: false) { closeButton(pane) }
                             }
                         } header: {
                             HStack(spacing: 6) {
@@ -46,7 +50,7 @@ struct HomeView: View {
                 }
                 if connection.status == .connected, connection.state != nil, panes.isEmpty {
                     ContentUnavailableView("No Tabs Open", systemImage: "rectangle.dashed",
-                                           description: Text("Open a tab in Arcty on your Mac and it shows up here."))
+                                           description: Text(canOpenTabs ? "Tap + to start an agent on your Mac." : "Open a tab in Arcty on your Mac and it shows up here."))
                         .listRowBackground(Color.clear)
                 }
             }
@@ -61,6 +65,32 @@ struct HomeView: View {
                     Button { showSettings = true } label: { Image(systemName: "gearshape") }
                         .accessibilityLabel("Settings")
                 }
+                if canOpenTabs {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button { showNewTab = true } label: { Image(systemName: "plus") }
+                            .accessibilityLabel("New Tab")
+                    }
+                }
+            }
+            .sheet(isPresented: $showNewTab) {
+                NewTabSheet(connection: connection)
+                    .presentationDetents([.medium, .large])
+            }
+            .confirmationDialog(closing.map { String(localized: "Close “\($0.topic ?? $0.name)”?") } ?? "",
+                                isPresented: Binding(get: { closing != nil }, set: { if !$0 { closing = nil } }),
+                                titleVisibility: .visible, presenting: closing) { pane in
+                Button("Close Tab", role: .destructive) { connection.closeTab(pane.tabID) }
+            } message: { pane in
+                let others = panes.filter { $0.tabID == pane.tabID }.count - 1
+                Text(others > 0
+                     ? String(localized: "Its tab on your Mac closes, with \(others) more panes in it. Running processes keep going for a while, and ⇧⌘T on the Mac brings the tab back.")
+                     : String(localized: "Its tab on your Mac closes. Running processes keep going for a while, and ⇧⌘T on the Mac brings the tab back."))
+            }
+            .onChange(of: connection.openedPane) { _, paneID in
+                guard let paneID else { return }
+                connection.openedPane = nil
+                showNewTab = false
+                path = [paneID]
             }
             .refreshable { await connection.reconnectNow() }
             .navigationDestination(for: String.self) { paneID in
@@ -76,6 +106,10 @@ struct HomeView: View {
         .task {
             connection.activate()
             #if DEBUG
+            if ProcessInfo.processInfo.environment["ARCTY_DEBUG_NEW_TAB"] != nil {
+                try? await Task.sleep(for: .seconds(2))
+                showNewTab = true
+            }
             if let id = ProcessInfo.processInfo.environment["ARCTY_OPEN_PANE"] {
                 try? await Task.sleep(for: .seconds(1))
                 path = [id]
@@ -95,6 +129,86 @@ struct HomeView: View {
                 AccessibilityNotification.Announcement(NeedsYouRow.headline(pane)).post()
             }
         }
+    }
+}
+
+private extension HomeView {
+    var canOpenTabs: Bool {
+        connection.status == .connected && connection.features.contains(RemoteFeature.tabs)
+    }
+
+    @ViewBuilder
+    func closeButton(_ pane: RemotePane) -> some View {
+        if canOpenTabs {
+            Button("Close", systemImage: "xmark") { closing = pane }
+                .tint(.red)
+        }
+    }
+}
+
+/// Starts an agent (or a shell) in a new tab on the Mac, in the space picked here.
+struct NewTabSheet: View {
+    @ObservedObject var connection: MacConnection
+    @Environment(\.dismiss) private var dismiss
+    @State private var spaceID: String?
+    @State private var starting: String?
+
+    private var spaces: [RemoteSpace] { connection.state?.spaces ?? [] }
+    private var agents: [String] { connection.state?.agents ?? [] }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if spaces.count > 1 {
+                    Section("Space") {
+                        Picker("Space", selection: $spaceID) {
+                            ForEach(spaces) { space in
+                                Label {
+                                    Text(space.name)
+                                } icon: {
+                                    Circle().fill(Color(hex: space.colorHex)).frame(width: 9, height: 9)
+                                }
+                                .tag(Optional(space.id))
+                            }
+                        }
+                        .pickerStyle(.inline)
+                        .labelsHidden()
+                    }
+                }
+                Section {
+                    ForEach(agents + [""], id: \.self) { agent in
+                        Button { start(agent) } label: {
+                            HStack(spacing: 12) {
+                                AgentAvatar(agent: agent, activity: .idle, size: 30)
+                                Text(agent.isEmpty ? String(localized: "Terminal") : AgentInfo.name(agent))
+                                Spacer()
+                                if starting == agent { ProgressView() }
+                            }
+                        }
+                        .tint(.primary)
+                        .disabled(starting != nil)
+                    }
+                } header: {
+                    Text("Start")
+                } footer: {
+                    Text("Opens a new tab in Arcty on your Mac, in the folder new tabs use there.")
+                }
+            }
+            .navigationTitle("New Tab")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            }
+        }
+        .overlay(alignment: .top) { NoticeToast(connection: connection) }
+        .onAppear { if spaceID == nil { spaceID = spaces.first?.id } }
+        // The Mac said no ("That agent isn't installed"): let the user pick again.
+        .onChange(of: connection.notice) { _, notice in if notice != nil { starting = nil } }
+    }
+
+    private func start(_ agent: String) {
+        guard connection.newTab(in: spaceID, agent: agent) else { return }
+        starting = agent
     }
 }
 

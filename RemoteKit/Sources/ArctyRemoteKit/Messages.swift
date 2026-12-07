@@ -81,11 +81,15 @@ public struct RemoteState: Codable, Sendable, Equatable {
     public var panes: [RemotePane]
     /// The Mac's terminal colors, so screens look the same on the phone (nil from older Macs).
     public var theme: RemoteTheme?
+    /// Agents the Mac can start in a new tab ("claude", "codex"…), as its New Tab launcher
+    /// offers them (nil from older Macs).
+    public var agents: [String]?
 
-    public init(spaces: [RemoteSpace], panes: [RemotePane], theme: RemoteTheme? = nil) {
+    public init(spaces: [RemoteSpace], panes: [RemotePane], theme: RemoteTheme? = nil, agents: [String]? = nil) {
         self.spaces = spaces
         self.panes = panes
         self.theme = theme
+        self.agents = agents
     }
 }
 
@@ -110,6 +114,42 @@ public struct RemoteScreen: Codable, Sendable, Equatable {
     public init(paneID: String, vt: String) {
         self.paneID = paneID
         self.vt = vt
+    }
+}
+
+/// An agent's conversation, read from the transcript it saves on the Mac: what the phone shows
+/// as a chat. Replies still go to the terminal (`input`), so the agent is the same either way.
+public struct RemoteChat: Codable, Sendable, Equatable {
+    public var paneID: String
+    /// False until the Mac has found the conversation (a fresh agent hasn't written one yet).
+    public var found: Bool
+    /// The most recent messages, oldest first.
+    public var items: [RemoteChatItem]
+
+    public init(paneID: String, found: Bool, items: [RemoteChatItem]) {
+        self.paneID = paneID
+        self.found = found
+        self.items = items
+    }
+}
+
+public struct RemoteChatItem: Codable, Sendable, Equatable, Identifiable {
+    public enum Role: String, Codable, Sendable {
+        case user, assistant
+        /// A tool the agent ran, as one line ("Bash: npm test").
+        case tool
+    }
+
+    /// Stable across updates (the line's position in the transcript).
+    public var id: String
+    public var role: Role
+    /// Markdown for the agent's messages, plain text otherwise.
+    public var text: String
+
+    public init(id: String, role: Role, text: String) {
+        self.id = id
+        self.role = role
+        self.text = text
     }
 }
 
@@ -164,16 +204,29 @@ public struct ServerHello: Codable, Sendable, Equatable {
     /// Where to reach this Mac from anywhere, with this phone's own token. Nil while the Mac
     /// doesn't use a relay (then a phone forgets the one it had).
     public var relay: RelayAddress?
+    /// What this Mac understands beyond the first version (`RemoteFeature`); nil from older Macs.
+    /// The phone only offers what the Mac can do.
+    public var features: [String]?
 
     public init(macID: String, macName: String, appVersion: String, hosts: [String]? = nil,
-                relay: RelayAddress? = nil, protocolVersion: Int = RemoteProtocol.version) {
+                relay: RelayAddress? = nil, features: [String]? = nil, protocolVersion: Int = RemoteProtocol.version) {
         self.protocolVersion = protocolVersion
         self.macID = macID
         self.macName = macName
         self.appVersion = appVersion
         self.hosts = hosts
         self.relay = relay
+        self.features = features
     }
+}
+
+/// Additions to protocol 1, announced in `ServerHello.features`. A phone sends the matching
+/// messages only to a Mac that lists them, so old and new versions keep working together.
+public enum RemoteFeature {
+    /// `newTab` / `closeTab`, `opened`, and `RemoteState.agents`.
+    public static let tabs = "tabs"
+    /// `watchChat` and `chat`.
+    public static let chat = "chat"
 }
 
 // MARK: - Session messages
@@ -188,6 +241,14 @@ public enum ClientMessage: Codable, Sendable, Equatable {
     /// at most `maxImageSize`).
     case image(paneID: String, data: Data)
     case ping
+    /// Opens a tab in a space (nil: the Mac's current one) running `agent`, or a shell when
+    /// it's empty. The Mac answers with `opened`. Needs `RemoteFeature.tabs`.
+    case newTab(spaceID: String?, agent: String)
+    /// Closes a tab the way ⌘W does on the Mac: its processes keep running for a while and
+    /// ⇧⌘T brings it back. Needs `RemoteFeature.tabs`.
+    case closeTab(tabID: String)
+    /// Stream this pane's conversation as a chat (nil: stop). Needs `RemoteFeature.chat`.
+    case watchChat(paneID: String?)
 }
 
 public enum ServerMessage: Codable, Sendable, Equatable {
@@ -195,6 +256,9 @@ public enum ServerMessage: Codable, Sendable, Equatable {
     case screen(RemoteScreen)
     case error(String)
     case pong
+    /// The pane of a tab the phone asked for (`newTab`).
+    case opened(paneID: String)
+    case chat(RemoteChat)
 }
 
 public enum RemoteCoding {

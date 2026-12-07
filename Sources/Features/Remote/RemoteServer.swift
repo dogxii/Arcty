@@ -72,6 +72,12 @@ final class RemoteServer: ObservableObject {
         var lastScreen: String?
         var screenTask: Task<Void, Never>?
         var capturing = false
+        /// The pane whose conversation the phone shows as a chat.
+        var chatPane: String?
+        var chatTask: Task<Void, Never>?
+        var chatSignature: String?
+        var chatReading = false
+        var lastChatMatch = Date.distantPast
 
         init(channel: SecureChannel, deviceID: String) {
             self.channel = channel
@@ -109,7 +115,8 @@ final class RemoteServer: ObservableObject {
             .sink { [weak self] in self?.updateRelay() }
             .store(in: &cancellables)
 
-        WorkspaceStore.shared.$state
+        WorkspaceStore.shared.$state.map { _ in () }
+            .merge(with: AgentLauncher.shared.$offered.map { _ in () })
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.scheduleStatePush() }
             .store(in: &cancellables)
@@ -194,7 +201,7 @@ final class RemoteServer: ObservableObject {
     private func serverHello(for phoneKey: Data) -> ServerHello {
         let token = devices.first { $0.id == phoneKey.base64URLEncoded }?.relayToken
         return ServerHello(macID: macID, macName: macName, appVersion: Self.appVersion, hosts: Self.reachableHosts(),
-                           relay: token.flatMap(relayAddress(token:)))
+                           relay: token.flatMap(relayAddress(token:)), features: [RemoteFeature.tabs, RemoteFeature.chat])
     }
 
     // MARK: - Relay
@@ -328,6 +335,7 @@ final class RemoteServer: ObservableObject {
     private func disconnected(_ key: ObjectIdentifier) {
         guard let peer = peers.removeValue(forKey: key) else { return }
         peer.screenTask?.cancel()
+        peer.chatTask?.cancel()
         if !peers.values.contains(where: { $0.deviceID == peer.deviceID }) {
             connectedDeviceIDs.remove(peer.deviceID)
         }
@@ -368,7 +376,122 @@ final class RemoteServer: ObservableObject {
 
         case .image(let paneID, let data):
             attach(data, to: paneID, for: key)
+
+        case .newTab(let spaceID, let agent):
+            openTab(in: spaceID, agent: agent, for: key)
+
+        case .closeTab(let tabID):
+            guard let tab = store.state.tabs.first(where: { $0.id == tabID }) else {
+                return peer.channel.send(ServerMessage.error("That tab is already closed."))
+            }
+            // Like ⌘W on the Mac: into the ⇧⌘T trash, processes still running for a while.
+            for paneID in tab.rootNode.allTerminalPaneIDs {
+                TabSleepingController.shared.detachSurface(for: paneID)
+            }
+            store.closeTab(tabID)
+
+        case .watchChat(let paneID):
+            peer.chatPane = paneID
+            peer.chatSignature = nil
+            peer.chatTask?.cancel()
+            peer.chatTask = nil
+            guard let paneID, store.state.panes[paneID] != nil else { return }
+            peer.chatTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    self?.refreshChat(key)
+                    try? await Task.sleep(for: Self.chatInterval)
+                }
+            }
         }
+    }
+
+    // MARK: - Tabs from the phone
+
+    private func openTab(in spaceID: String?, agent: String, for key: ObjectIdentifier) {
+        let store = WorkspaceStore.shared
+        let space = spaceID ?? store.state.activeSpaceID
+        guard store.state.spaces.contains(where: { $0.id == space }) else {
+            peers[key]?.channel.send(ServerMessage.error("That space is gone."))
+            return
+        }
+        let folder = Self.newTabFolder(in: space)
+        let tab: WorkspaceTab?
+        if agent.isEmpty {
+            tab = store.createTab(in: space, cwd: folder)
+        } else if let cli = AgentCLI(rawValue: agent), AgentLauncher.shared.installed.contains(cli) {
+            tab = store.createAgentTab(cli, in: space, cwd: folder)
+        } else {
+            tab = nil
+        }
+        guard let paneID = tab?.rootNode.allTerminalPaneIDs.first else {
+            peers[key]?.channel.send(ServerMessage.error("That agent isn't installed on the Mac."))
+            return
+        }
+        peers[key]?.channel.send(ServerMessage.opened(paneID: paneID))
+    }
+
+    /// Where a tab opened from the phone starts, following Settings › General like ⌘T: the
+    /// folder of the space's most recently used pane, the space's folder, or home.
+    private static func newTabFolder(in spaceID: String) -> String? {
+        let store = WorkspaceStore.shared
+        switch ArctySettings.shared.newTabLocation {
+        case .home:
+            return FileManager.default.homeDirectoryForCurrentUser.path
+        case .spaceFolder:
+            return nil
+        case .currentFolder:
+            let ids = store.state.tabs.filter { $0.spaceID == spaceID }.flatMap(\.rootNode.allTerminalPaneIDs)
+            return ids.compactMap { store.state.panes[$0] }.max { $0.lastActiveAt < $1.lastActiveAt }?.cwd
+        }
+    }
+
+    // MARK: - Chat
+
+    private static let chatInterval: Duration = .milliseconds(800)
+
+    /// Sends the pane's conversation when its transcript changed. A conversation that hasn't been
+    /// matched to the pane yet (an agent that just started) is looked for every few seconds.
+    private func refreshChat(_ key: ObjectIdentifier) {
+        guard let peer = peers[key], !peer.chatReading, let paneID = peer.chatPane,
+              let pane = WorkspaceStore.shared.state.panes[paneID] else { return }
+        let retryDue = Date().timeIntervalSince(peer.lastChatMatch) > 4
+        guard let ref = pane.agentSession, ref.agent == pane.agentCLI, AgentTranscript.agents.contains(ref.agent) else {
+            chatNotFound(peer, paneID)
+            if retryDue {
+                peer.lastChatMatch = Date()
+                ConversationKeeper.track()
+            }
+            return
+        }
+        // A conversation whose file wasn't there is looked for again only now and then.
+        if peer.chatSignature == Self.chatMissing, !retryDue { return }
+        peer.chatReading = true
+        let last = peer.chatSignature
+        Task.detached(priority: .userInitiated) {
+            let signature = AgentTranscript.signature(ref)
+            let items = signature != nil && signature != last ? AgentTranscript.items(ref) : nil
+            await MainActor.run {
+                let server = RemoteServer.shared
+                guard let peer = server.peers[key] else { return }
+                peer.chatReading = false
+                guard peer.chatPane == paneID else { return }
+                guard let signature else {
+                    peer.lastChatMatch = Date()
+                    return server.chatNotFound(peer, paneID)
+                }
+                guard let items else { return }
+                peer.chatSignature = signature
+                peer.channel.send(ServerMessage.chat(RemoteChat(paneID: paneID, found: true, items: items)))
+            }
+        }
+    }
+
+    private static let chatMissing = "missing"
+
+    private func chatNotFound(_ peer: Peer, _ paneID: String) {
+        guard peer.chatSignature != Self.chatMissing else { return }
+        peer.chatSignature = Self.chatMissing
+        peer.channel.send(ServerMessage.chat(RemoteChat(paneID: paneID, found: false, items: [])))
     }
 
     /// Saves a photo from the phone next to clipboard captures and pastes its path into the pane,
@@ -489,7 +612,7 @@ final class RemoteServer: ObservableObject {
         let theme = ThemeEngine.shared.terminalColors.flatMap { colors in
             colors.ansi.count == 16 ? RemoteTheme(background: colors.background, foreground: colors.foreground, ansi: colors.ansi) : nil
         }
-        return RemoteState(spaces: spaces, panes: panes, theme: theme)
+        return RemoteState(spaces: spaces, panes: panes, theme: theme, agents: AgentLauncher.shared.offered.map(\.rawValue))
     }
 
     // MARK: - Storage & environment

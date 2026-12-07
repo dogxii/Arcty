@@ -228,7 +228,7 @@ enum AgentSessionHistory {
     }
 
     /// Not injected context: instructions files, environment blocks, command wrappers.
-    private static func isPrompt(_ text: String) -> Bool {
+    static func isPrompt(_ text: String) -> Bool {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return !t.isEmpty && !t.hasPrefix("<") && !t.hasPrefix("# AGENTS.md") && !t.contains("<INSTRUCTIONS>")
     }
