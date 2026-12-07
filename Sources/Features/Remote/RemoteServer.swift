@@ -329,7 +329,10 @@ final class RemoteServer: ObservableObject {
                 MainActor.assumeIsolated { RemoteServer.shared.disconnected(key) }
             }
         })
-        channel.send(ServerMessage.state(lastState ?? makeState()))
+        // Fresh: nothing refreshes the last state while no phone is connected.
+        let state = makeState()
+        lastState = state
+        channel.send(ServerMessage.state(state))
     }
 
     private func disconnected(_ key: ObjectIdentifier) {
@@ -455,7 +458,12 @@ final class RemoteServer: ObservableObject {
         guard let peer = peers[key], !peer.chatReading, let paneID = peer.chatPane,
               let pane = WorkspaceStore.shared.state.panes[paneID] else { return }
         let retryDue = Date().timeIntervalSince(peer.lastChatMatch) > 4
-        guard let ref = pane.agentSession, ref.agent == pane.agentCLI, AgentTranscript.agents.contains(ref.agent) else {
+        // Claude Code says which conversation its process is having; other agents are matched
+        // by folder (ConversationKeeper), which a fresh conversation needs a moment for.
+        let agent = pane.agentCLI
+        let pid = agent == .claude ? AgentProcessMonitor.shared.agentPID(for: paneID) : nil
+        let matched = pane.agentSession.flatMap { $0.agent == agent ? $0 : nil }
+        guard AgentTranscript.agents.contains(agent), pid != nil || matched != nil else {
             chatNotFound(peer, paneID)
             if retryDue {
                 peer.lastChatMatch = Date()
@@ -468,8 +476,12 @@ final class RemoteServer: ObservableObject {
         peer.chatReading = true
         let last = peer.chatSignature
         Task.detached(priority: .userInitiated) {
-            let signature = AgentTranscript.signature(ref)
-            let items = signature != nil && signature != last ? AgentTranscript.items(ref) : nil
+            let exact = pid.flatMap(AgentSessionHistory.claudeLiveSession(pid:)).map {
+                AgentSessionRef(agent: .claude, sessionID: $0, title: "")
+            }
+            let ref = exact ?? matched
+            let signature = ref.flatMap(AgentTranscript.signature)
+            let items = signature != nil && signature != last ? ref.flatMap { AgentTranscript.items($0) } : nil
             await MainActor.run {
                 let server = RemoteServer.shared
                 guard let peer = server.peers[key] else { return }

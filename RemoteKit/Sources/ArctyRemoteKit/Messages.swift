@@ -138,6 +138,8 @@ public struct RemoteChatItem: Codable, Sendable, Equatable, Identifiable {
         case user, assistant
         /// A tool the agent ran, as one line ("Bash: npm test").
         case tool
+        /// Something that happened rather than was said: "Interrupted".
+        case note
     }
 
     /// Stable across updates (the line's position in the transcript).

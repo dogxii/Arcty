@@ -29,7 +29,8 @@ enum AgentTranscript {
         var toolIndex: [String: Int] = [:]
         let (lines, whole) = tail(of: url, bytes: bytes, needles: needles(agent))
         for (offset, object) in lines {
-            if object["isSidechain"] as? Bool == true || object["isMeta"] as? Bool == true { continue }
+            // Subagents, injected context, and the summary that stands in for a compacted conversation.
+            if ["isSidechain", "isMeta", "isCompactSummary", "isVisibleInTranscriptOnly"].contains(where: { object[$0] as? Bool == true }) { continue }
             let entries = agent == .claude ? claude(object) : codex(object)
             for (i, entry) in entries.enumerated() {
                 switch entry {
@@ -146,14 +147,13 @@ enum AgentTranscript {
         guard type == "user" || type == "assistant", let message = object["message"] as? [String: Any] else { return [] }
         if type == "user" {
             if let text = message["content"] as? String {
-                return AgentSessionHistory.isPrompt(text) ? [.message(.user, capped(text, 4000))] : []
+                return userEntry(text).map { [$0] } ?? []
             }
             let blocks = message["content"] as? [[String: Any]] ?? []
             return blocks.compactMap { block in
                 switch block["type"] as? String {
                 case "text":
-                    guard let text = block["text"] as? String, AgentSessionHistory.isPrompt(text) else { return nil }
-                    return .message(.user, capped(text, 4000))
+                    return (block["text"] as? String).flatMap(userEntry)
                 case "tool_result":
                     guard block["is_error"] as? Bool == true, let id = block["tool_use_id"] as? String else { return nil }
                     return .failed(callID: id)
@@ -175,6 +175,14 @@ enum AgentTranscript {
                 return nil
             }
         }
+    }
+
+    /// What the user typed; Claude's own notes ("[Request interrupted by user]") as notes.
+    private static func userEntry(_ text: String) -> Entry? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("[Request interrupted") { return .message(.note, "Interrupted") }
+        guard AgentSessionHistory.isPrompt(trimmed) else { return nil }
+        return .message(.user, capped(trimmed, 4000))
     }
 
     /// Bash → its description or command, Edit → the file and its +/− lines.

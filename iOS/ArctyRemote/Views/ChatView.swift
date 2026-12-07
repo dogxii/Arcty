@@ -96,6 +96,11 @@ private struct ChatRow: Identifiable {
         switch kind {
         case .message(let item) where item.role == .user:
             UserBubble(text: item.text)
+        case .message(let item) where item.role == .note:
+            Text(item.text == "Interrupted" ? String(localized: "Interrupted") : item.text)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
         case .message(let item):
             MarkdownView(text: item.text)
                 .frame(maxWidth: .infinity, alignment: .leading)

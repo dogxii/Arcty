@@ -177,6 +177,7 @@ final class MacConnection: ObservableObject, Identifiable {
         switch message {
         case .state(let state):
             self.state = state
+            if !isDemo { Notifier.shared.heard(state, from: id, macName: macName) }
             // Drop screens of panes that closed.
             let alive = Set(state.panes.map(\.id))
             if screens.keys.contains(where: { !alive.contains($0) }) {
@@ -214,6 +215,12 @@ final class MacConnection: ObservableObject, Identifiable {
         } else {
             channel?.send(ClientMessage.watch(paneID: paneID))
         }
+    }
+
+    /// Tells the Mac the pane on screen was seen (watching it again does).
+    func seen(_ paneID: String) {
+        guard watched == paneID, !isDemo else { return }
+        channel?.send(ClientMessage.watch(paneID: paneID))
     }
 
     /// Stream this pane's conversation while it is shown as a chat (nil: stop).

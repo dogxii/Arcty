@@ -112,6 +112,10 @@ struct PaneView: View {
             connection.unwatch(paneID)
             connection.unwatchChat(paneID)
         }
+        // Done while you watch it here: nothing left to tell you about.
+        .onChange(of: pane?.activity) { _, activity in
+            if activity == .finished, UIApplication.shared.applicationState == .active { connection.seen(paneID) }
+        }
         .onChange(of: showingChat) { _, chat in
             if chat { connection.watchChat(paneID) } else { connection.unwatchChat(paneID) }
         }
@@ -120,6 +124,12 @@ struct PaneView: View {
             AccessibilityNotification.Announcement(String(localized: "\(AgentInfo.name(pane.agent)) is asking: \(prompt?.question ?? String(localized: "choose an option"))")).post()
         }
         #if DEBUG
+        .task {
+            // Simulator testing: `ARCTY_DEBUG_INPUT=<text>` types it (control characters too).
+            guard let text = ProcessInfo.processInfo.environment["ARCTY_DEBUG_INPUT"] else { return }
+            try? await Task.sleep(for: .seconds(2))
+            connection.send(text, submit: false, to: paneID)
+        }
         .task {
             // Simulator testing: `ARCTY_DEBUG_IMAGE=<path>` sends that picture as if picked.
             guard let path = ProcessInfo.processInfo.environment["ARCTY_DEBUG_IMAGE"],

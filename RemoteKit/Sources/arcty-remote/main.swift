@@ -185,7 +185,7 @@ case "chat":
         guard case .chat(let chat) = await inbox.next() else { continue }
         FileHandle.standardError.write(Data("chat: found=\(chat.found) items=\(chat.items.count)\n".utf8))
         guard chat.found else { continue }
-        for item in chat.items.suffix(12) {
+        for item in chat.items.suffix(Int(ProcessInfo.processInfo.environment["ARCTY_CHAT_LAST"] ?? "") ?? 12) {
             var line = "[\(item.role.rawValue)] " + item.text.prefix(70).replacingOccurrences(of: "\n", with: " ⏎ ")
             if let tool = item.tool {
                 line += "  {\(tool.name)\(tool.added.map { " +\($0)" } ?? "")\(tool.removed.map { " -\($0)" } ?? "")\(tool.failed == true ? " FAILED" : "")}"

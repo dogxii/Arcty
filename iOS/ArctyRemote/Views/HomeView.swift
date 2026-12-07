@@ -98,6 +98,11 @@ struct HomeView: View {
             }
             .sheet(isPresented: $showSettings) { SettingsView() }
             .overlay(alignment: .top) { NoticeToast(connection: connection) }
+            .onReceive(library.$paneToOpen) { link in
+                guard let link, link.macID == connection.id else { return }
+                library.paneToOpen = nil
+                path = [link.paneID]
+            }
             .onOpenURL { url in
                 // A notification or Shortcut can open a pane: arcty://pane/<id>
                 if url.host == "pane", let id = url.pathComponents.dropFirst().first { path = [id] }
@@ -106,6 +111,10 @@ struct HomeView: View {
         .task {
             connection.activate()
             #if DEBUG
+            if ProcessInfo.processInfo.environment["ARCTY_DEBUG_SHOW_SETTINGS"] != nil {
+                try? await Task.sleep(for: .seconds(1))
+                showSettings = true
+            }
             if ProcessInfo.processInfo.environment["ARCTY_DEBUG_NEW_TAB"] != nil {
                 try? await Task.sleep(for: .seconds(2))
                 showNewTab = true
@@ -120,6 +129,7 @@ struct HomeView: View {
         .onChange(of: connection.status) { old, new in
             if new == .connected, old != .connected {
                 AccessibilityNotification.Announcement(String(localized: "Connected to \(connection.macName)")).post()
+                if !connection.isDemo { Task { await Notifier.shared.askIfNeeded() } }
             } else if old == .connected, new != .connected {
                 AccessibilityNotification.Announcement(String(localized: "Disconnected from \(connection.macName)")).post()
             }

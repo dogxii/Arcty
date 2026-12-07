@@ -25,6 +25,8 @@ final class MacLibrary: ObservableObject {
     @Published var selectedID: String?
     /// The App Review / first-run demo instead of a real Mac.
     @Published private(set) var demo: MacConnection?
+    /// A pane to show (a tapped notification), once its Mac is on screen.
+    @Published var paneToOpen: PaneLink?
 
     private var connections: [String: MacConnection] = [:]
     private static let storageKey = "pairedMacs"
@@ -85,6 +87,7 @@ final class MacLibrary: ObservableObject {
     }
 
     func forget(_ id: String) {
+        Notifier.shared.forget(id)
         connections[id]?.deactivate()
         connections[id] = nil
         macs.removeAll { $0.id == id }
@@ -110,4 +113,9 @@ final class MacLibrary: ObservableObject {
     private func save() {
         UserDefaults.standard.set(try? JSONEncoder().encode(macs), forKey: Self.storageKey)
     }
+}
+
+struct PaneLink: Equatable {
+    let macID: String
+    let paneID: String
 }

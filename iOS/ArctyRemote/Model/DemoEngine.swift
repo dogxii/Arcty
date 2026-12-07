@@ -95,6 +95,7 @@ final class DemoEngine {
         case (_, "\u{03}"):
             pane.remote.activity = .idle
             pane.lines += ["", Self.c("31", "Interrupted by user"), Self.prompt()]
+            addChat(paneID, after: 0, .note, "Interrupted")
         case (.working, _):
             break
         default:

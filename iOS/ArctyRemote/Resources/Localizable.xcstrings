@@ -70,6 +70,36 @@
     "+%lld": {
       "shouldTranslate": false
     },
+    "Alerts and Badge": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提醒与角标"
+          }
+        }
+      }
+    },
+    "Allow Notifications in Settings…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在“设置”中允许通知…"
+          }
+        }
+      }
+    },
+    "An alert when an agent needs you or is done, and their number on the app icon. Arcty Remote hears from your Mac while it's open, for half a minute after you leave it, and now and then in the background when iOS allows.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "智能体需要你或完成时提醒你，并在应用图标上显示数量。Arcty Remote 打开时、离开后半分钟内，以及 iOS 允许时在后台不定期地接收 Mac 的消息。"
+          }
+        }
+      }
+    },
     "Arcty Remote talks only to Macs you pair, end-to-end encrypted. It collects no data. Agent logos are trademarks of their owners.": {
       "localizations": {
         "zh-Hans": {
@@ -470,6 +500,16 @@
         }
       }
     },
+    "Interrupted": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已中断"
+          }
+        }
+      }
+    },
     "It shows up here once %@ saves it, usually after your first message.": {
       "localizations": {
         "zh-Hans": {
@@ -636,6 +676,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "未连接"
+          }
+        }
+      }
+    },
+    "Notifications": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通知"
           }
         }
       }
