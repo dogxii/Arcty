@@ -11,15 +11,54 @@ enum AgentTranscript {
     /// The newest messages of a conversation, oldest first.
     static func items(_ ref: AgentSessionRef, limit: Int = 80) -> [RemoteChatItem]? {
         guard let url = file(for: ref) else { return nil }
+        // Screenshots and long tool output can fill the end of a file: read further back until
+        // there's a screenful of messages.
         var items: [RemoteChatItem] = []
-        for (offset, object) in tail(of: url, bytes: 1_500_000, needles: needles(ref.agent)) {
-            if object["isSidechain"] as? Bool == true || object["isMeta"] as? Bool == true { continue }
-            let parsed = ref.agent == .claude ? claude(object) : codex(object)
-            for (i, (role, text)) in parsed.enumerated() {
-                items.append(RemoteChatItem(id: "\(offset).\(i)", role: role, text: text))
-            }
+        for bytes in [1_500_000, 8_000_000] {
+            let (found, whole) = read(url, ref.agent, bytes: bytes)
+            items = found
+            if whole || items.count >= limit / 2 { break }
         }
         return Array(items.suffix(limit))
+    }
+
+    /// The items in the last `bytes` of the file, and whether that was the whole file.
+    private static func read(_ url: URL, _ agent: AgentCLI, bytes: Int) -> ([RemoteChatItem], Bool) {
+        var items: [RemoteChatItem] = []
+        /// Claude reports a tool's error in a later line, by the call's id.
+        var toolIndex: [String: Int] = [:]
+        let (lines, whole) = tail(of: url, bytes: bytes, needles: needles(agent))
+        for (offset, object) in lines {
+            if object["isSidechain"] as? Bool == true || object["isMeta"] as? Bool == true { continue }
+            let entries = agent == .claude ? claude(object) : codex(object)
+            for (i, entry) in entries.enumerated() {
+                switch entry {
+                case .item(let item, let callID):
+                    var item = item
+                    item.id = "\(offset).\(i)"
+                    if let callID { toolIndex[callID] = items.count }
+                    items.append(item)
+                case .failed(let callID):
+                    if let index = toolIndex[callID] { items[index].tool?.failed = true }
+                }
+            }
+        }
+        return (items, whole)
+    }
+
+    private enum Entry {
+        /// A message or tool call, with the call's id for a later result.
+        case item(RemoteChatItem, callID: String?)
+        case failed(callID: String)
+
+        static func message(_ role: RemoteChatItem.Role, _ text: String) -> Entry {
+            .item(RemoteChatItem(id: "", role: role, text: text), callID: nil)
+        }
+
+        static func tool(_ call: RemoteToolCall, id: String? = nil) -> Entry {
+            let text = call.detail.map { "\(call.name): \($0)" } ?? call.name
+            return .item(RemoteChatItem(id: "", role: .tool, text: text, tool: call), callID: id)
+        }
     }
 
     /// Size and modification time: unchanged means nothing to send.
@@ -76,14 +115,15 @@ enum AgentTranscript {
         }
     }
 
-    /// JSON objects of the last `bytes` of the file, each with the byte offset of its line.
-    private static func tail(of url: URL, bytes: Int, needles: [Data]) -> [(Int, [String: Any])] {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return [] }
+    /// JSON objects of the last `bytes` of the file, each with the byte offset of its line, and
+    /// whether that was the whole file.
+    private static func tail(of url: URL, bytes: Int, needles: [Data]) -> ([(Int, [String: Any])], whole: Bool) {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return ([], true) }
         defer { try? handle.close() }
-        guard let size = try? handle.seekToEnd() else { return [] }
+        guard let size = try? handle.seekToEnd() else { return ([], true) }
         let start = size > UInt64(bytes) ? size - UInt64(bytes) : 0
         try? handle.seek(toOffset: start)
-        guard let data = try? handle.readToEnd() else { return [] }
+        guard let data = try? handle.readToEnd() else { return ([], true) }
         var out: [(Int, [String: Any])] = []
         var lineStart = data.startIndex
         // Starting mid-file, the first line is cut: skip it.
@@ -96,23 +136,30 @@ enum AgentTranscript {
                   let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else { continue }
             out.append((Int(start) + lineStart - data.startIndex, object))
         }
-        return out
+        return (out, start == 0)
     }
 
     // MARK: Claude Code
 
-    private static func claude(_ object: [String: Any]) -> [(RemoteChatItem.Role, String)] {
+    private static func claude(_ object: [String: Any]) -> [Entry] {
         let type = object["type"] as? String
         guard type == "user" || type == "assistant", let message = object["message"] as? [String: Any] else { return [] }
         if type == "user" {
             if let text = message["content"] as? String {
-                return AgentSessionHistory.isPrompt(text) ? [(.user, capped(text, 4000))] : []
+                return AgentSessionHistory.isPrompt(text) ? [.message(.user, capped(text, 4000))] : []
             }
             let blocks = message["content"] as? [[String: Any]] ?? []
             return blocks.compactMap { block in
-                guard block["type"] as? String == "text", let text = block["text"] as? String,
-                      AgentSessionHistory.isPrompt(text) else { return nil }
-                return (.user, capped(text, 4000))
+                switch block["type"] as? String {
+                case "text":
+                    guard let text = block["text"] as? String, AgentSessionHistory.isPrompt(text) else { return nil }
+                    return .message(.user, capped(text, 4000))
+                case "tool_result":
+                    guard block["is_error"] as? Bool == true, let id = block["tool_use_id"] as? String else { return nil }
+                    return .failed(callID: id)
+                default:
+                    return nil
+                }
             }
         }
         let blocks = message["content"] as? [[String: Any]] ?? []
@@ -120,34 +167,53 @@ enum AgentTranscript {
             switch block["type"] as? String {
             case "text":
                 guard let text = block["text"] as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-                return (.assistant, capped(text, 8000))
+                return .message(.assistant, capped(text, 8000))
             case "tool_use":
-                return (.tool, toolLine(block["name"] as? String ?? "Tool", block["input"] as? [String: Any] ?? [:]))
+                return .tool(claudeTool(block["name"] as? String ?? "Tool", block["input"] as? [String: Any] ?? [:]),
+                             id: block["id"] as? String)
             default:
                 return nil
             }
         }
     }
 
-    /// "Bash: npm test", "Edit: LoginView.swift".
-    private static func toolLine(_ rawName: String, _ input: [String: Any]) -> String {
+    /// Bash → its description or command, Edit → the file and its +/− lines.
+    private static func claudeTool(_ rawName: String, _ input: [String: Any]) -> RemoteToolCall {
         // MCP tools are mcp__<server>__<tool>.
         let name = rawName.hasPrefix("mcp__") ? String(rawName.split(separator: "_").last ?? Substring(rawName)) : rawName
-        let detail: String?
+        var call = RemoteToolCall(name: name)
         if let path = input["file_path"] as? String ?? input["notebook_path"] as? String {
-            detail = URL(fileURLWithPath: path).lastPathComponent
+            call.detail = URL(fileURLWithPath: path).lastPathComponent
         } else {
-            detail = ["description", "command", "pattern", "url", "query", "prompt"].lazy
+            call.detail = ["description", "command", "pattern", "url", "query", "prompt"].lazy
                 .compactMap { input[$0] as? String }.first
                 ?? input.values.lazy.compactMap { $0 as? String }.first
+            call.detail = call.detail.flatMap(firstLine)
         }
-        guard let detail = detail.flatMap(firstLine) else { return name }
-        return "\(name): \(detail)"
+        switch name {
+        case "Edit":
+            call.added = lineCount(input["new_string"])
+            call.removed = lineCount(input["old_string"])
+        case "MultiEdit":
+            let edits = input["edits"] as? [[String: Any]] ?? []
+            call.added = edits.reduce(0) { $0 + lineCount($1["new_string"]) }
+            call.removed = edits.reduce(0) { $0 + lineCount($1["old_string"]) }
+        case "Write":
+            call.added = lineCount(input["content"])
+        default:
+            break
+        }
+        return call
+    }
+
+    private static func lineCount(_ value: Any?) -> Int {
+        guard let text = value as? String, !text.isEmpty else { return 0 }
+        return text.split(separator: "\n", omittingEmptySubsequences: false).count
     }
 
     // MARK: Codex
 
-    private static func codex(_ object: [String: Any]) -> [(RemoteChatItem.Role, String)] {
+    private static func codex(_ object: [String: Any]) -> [Entry] {
         guard object["type"] as? String == "response_item", let payload = object["payload"] as? [String: Any] else { return [] }
         switch payload["type"] as? String {
         case "message":
@@ -156,30 +222,49 @@ enum AgentTranscript {
             let texts = (payload["content"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }
             if role == "assistant" {
                 let text = texts.joined(separator: "\n\n")
-                return text.isEmpty ? [] : [(.assistant, capped(text, 8000))]
+                return text.isEmpty ? [] : [.message(.assistant, capped(text, 8000))]
             }
             // Codex sends AGENTS.md and <environment_context> as user messages too.
-            return texts.filter(AgentSessionHistory.isPrompt).map { (.user, capped($0, 4000)) }
+            return texts.filter(AgentSessionHistory.isPrompt).map { .message(.user, capped($0, 4000)) }
         case "function_call":
             let name = payload["name"] as? String ?? "tool"
+            // Polling a running command isn't a step of its own.
+            guard name != "wait" else { return [] }
             let arguments = (payload["arguments"] as? String).flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) } as? [String: Any] ?? [:]
             let command = (arguments["command"] as? [String])?.joined(separator: " ") ?? arguments["cmd"] as? String
-            return [(.tool, command.flatMap(firstLine).map { "\(name): \($0)" } ?? name)]
+            return [.tool(RemoteToolCall(name: command == nil ? name : "Shell", detail: command.flatMap(firstLine)))]
         case "custom_tool_call":
-            // exec: script calling tools.exec_command({cmd: "…"}).
             let name = payload["name"] as? String ?? "tool"
             let input = payload["input"] as? String ?? ""
+            if let patch = patchCall(input) { return [.tool(patch)] }
+            // exec: a script calling tools.exec_command({cmd: "…"}).
             if let range = input.range(of: #"cmd:\s*"((?:[^"\\]|\\.)*)""#, options: .regularExpression) {
                 let cmd = input[range].drop { $0 != "\"" }.dropFirst().dropLast()
-                return [(.tool, "Shell: " + (firstLine(String(cmd)) ?? ""))]
+                return [.tool(RemoteToolCall(name: "Shell", detail: firstLine(String(cmd))))]
             }
-            return [(.tool, firstLine(input).map { "\(name): \($0)" } ?? name)]
+            return [.tool(RemoteToolCall(name: name, detail: firstLine(input)))]
         case "local_shell_call":
             let command = ((payload["action"] as? [String: Any])?["command"] as? [String])?.joined(separator: " ")
-            return [(.tool, "Shell: " + (command.flatMap(firstLine) ?? ""))]
+            return [.tool(RemoteToolCall(name: "Shell", detail: command.flatMap(firstLine)))]
         default:
             return []
         }
+    }
+
+    /// apply_patch: the files it touches and its +/− lines.
+    private static func patchCall(_ input: String) -> RemoteToolCall? {
+        guard input.contains("*** Begin Patch") else { return nil }
+        var files: [String] = []
+        var added = 0, removed = 0
+        for line in input.split(separator: "\n") {
+            for marker in ["*** Update File: ", "*** Add File: ", "*** Delete File: "] where line.hasPrefix(marker) {
+                files.append(URL(fileURLWithPath: String(line.dropFirst(marker.count))).lastPathComponent)
+            }
+            if line.hasPrefix("+"), !line.hasPrefix("+++") { added += 1 }
+            if line.hasPrefix("-"), !line.hasPrefix("---") { removed += 1 }
+        }
+        let detail = files.count > 1 ? "\(files[0]) +\(files.count - 1)" : files.first
+        return RemoteToolCall(name: "Edit", detail: detail, added: added, removed: removed)
     }
 
     // MARK: Text

@@ -67,6 +67,9 @@
         }
       }
     },
+    "+%lld": {
+      "shouldTranslate": false
+    },
     "Arcty Remote talks only to Macs you pair, end-to-end encrypted. It collects no data. Agent logos are trademarks of their owners.": {
       "localizations": {
         "zh-Hans": {
@@ -237,6 +240,36 @@
         }
       }
     },
+    "Copied": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已拷贝"
+          }
+        }
+      }
+    },
+    "Copy": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拷贝"
+          }
+        }
+      }
+    },
+    "Copy Code": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拷贝代码"
+          }
+        }
+      }
+    },
     "Delete": {
       "localizations": {
         "zh-Hans": {
@@ -297,6 +330,16 @@
         }
       }
     },
+    "Edit": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "编辑"
+          }
+        }
+      }
+    },
     "Enter": {
       "localizations": {
         "zh-Hans": {
@@ -323,6 +366,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Esc 键"
+          }
+        }
+      }
+    },
+    "Failed": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "失败"
+          }
+        }
+      }
+    },
+    "Fetch": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "获取网页"
           }
         }
       }
@@ -727,6 +790,16 @@
         }
       }
     },
+    "Read": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "读取"
+          }
+        }
+      }
+    },
     "Reconnecting to %@…": {
       "localizations": {
         "zh-Hans": {
@@ -767,6 +840,16 @@
         }
       }
     },
+    "Run": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "运行"
+          }
+        }
+      }
+    },
     "Running": {
       "localizations": {
         "zh-Hans": {
@@ -783,6 +866,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "屏幕"
+          }
+        }
+      }
+    },
+    "Search": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索"
           }
         }
       }
@@ -1047,6 +1140,16 @@
         }
       }
     },
+    "Update To-dos": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新待办"
+          }
+        }
+      }
+    },
     "Version": {
       "localizations": {
         "zh-Hans": {
@@ -1057,12 +1160,42 @@
         }
       }
     },
+    "Waiting for your answer": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等你确认"
+          }
+        }
+      }
+    },
+    "Web Search": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "网页搜索"
+          }
+        }
+      }
+    },
     "Working": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "工作中"
+          }
+        }
+      }
+    },
+    "Write": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "写入"
           }
         }
       }
@@ -1119,6 +1252,9 @@
           }
         }
       }
+    },
+    "−%lld": {
+      "shouldTranslate": false
     }
   },
   "version": "1.0"

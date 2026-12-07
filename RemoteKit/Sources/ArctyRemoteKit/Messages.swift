@@ -143,13 +143,36 @@ public struct RemoteChatItem: Codable, Sendable, Equatable, Identifiable {
     /// Stable across updates (the line's position in the transcript).
     public var id: String
     public var role: Role
-    /// Markdown for the agent's messages, plain text otherwise.
+    /// Markdown for the agent's messages, plain text otherwise; for a tool, the whole line.
     public var text: String
+    /// For `.tool`: what ran, for richer display.
+    public var tool: RemoteToolCall?
 
-    public init(id: String, role: Role, text: String) {
+    public init(id: String, role: Role, text: String, tool: RemoteToolCall? = nil) {
         self.id = id
         self.role = role
         self.text = text
+        self.tool = tool
+    }
+}
+
+public struct RemoteToolCall: Codable, Sendable, Equatable {
+    /// "Bash", "Edit", "apply_patch"…
+    public var name: String
+    /// Its target: a command, a file name, a pattern.
+    public var detail: String?
+    /// Lines an edit adds and removes.
+    public var added: Int?
+    public var removed: Int?
+    /// The tool reported an error.
+    public var failed: Bool?
+
+    public init(name: String, detail: String? = nil, added: Int? = nil, removed: Int? = nil, failed: Bool? = nil) {
+        self.name = name
+        self.detail = detail
+        self.added = added
+        self.removed = removed
+        self.failed = failed
     }
 }
 

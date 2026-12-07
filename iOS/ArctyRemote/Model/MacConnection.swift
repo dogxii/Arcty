@@ -55,6 +55,7 @@ final class MacConnection: ObservableObject, Identifiable {
     static func demo() -> MacConnection {
         let connection = MacConnection(mac: PairedMac(id: "demo", name: String(localized: "Demo Mac"), key: Data(), hosts: [], port: 0, pairedAt: Date()))
         connection.demoEngine = DemoEngine { [weak connection] message in connection?.handle(message) }
+        connection.features = [RemoteFeature.chat]
         return connection
     }
 
@@ -219,6 +220,7 @@ final class MacConnection: ObservableObject, Identifiable {
     func watchChat(_ paneID: String?) {
         guard watchedChat != paneID else { return }
         watchedChat = paneID
+        if let demoEngine { return demoEngine.watchChat(paneID) }
         guard features.contains(RemoteFeature.chat) else { return }
         channel?.send(ClientMessage.watchChat(paneID: paneID))
     }

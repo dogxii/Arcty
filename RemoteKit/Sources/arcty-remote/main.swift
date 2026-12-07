@@ -186,7 +186,11 @@ case "chat":
         FileHandle.standardError.write(Data("chat: found=\(chat.found) items=\(chat.items.count)\n".utf8))
         guard chat.found else { continue }
         for item in chat.items.suffix(12) {
-            print("[\(item.role.rawValue)] " + item.text.prefix(70).replacingOccurrences(of: "\n", with: " ⏎ "))
+            var line = "[\(item.role.rawValue)] " + item.text.prefix(70).replacingOccurrences(of: "\n", with: " ⏎ ")
+            if let tool = item.tool {
+                line += "  {\(tool.name)\(tool.added.map { " +\($0)" } ?? "")\(tool.removed.map { " -\($0)" } ?? "")\(tool.failed == true ? " FAILED" : "")}"
+            }
+            print(line)
         }
         break
     }

@@ -37,7 +37,7 @@ struct PaneView: View {
         let prompt = self.prompt
         VStack(spacing: 0) {
             if showingChat {
-                ChatView(chat: connection.chats[paneID], agent: pane?.agent ?? "", working: pane?.activity == .working) {
+                ChatView(chat: connection.chats[paneID], agent: pane?.agent ?? "", activity: pane?.activity ?? .idle) {
                     preferChat = false
                 }
                 if pane?.activity == .working, prompt == nil, !composing {
