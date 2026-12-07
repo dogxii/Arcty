@@ -10,6 +10,9 @@ import Network
 //   arcty-remote --profile <file> send <paneID> <text>
 //   arcty-remote --profile <file> key <paneID> <enter|escape|up|down|interrupt|…>
 //   arcty-remote --profile <file> image <paneID> <jpeg or png file>
+//   arcty-remote --profile <file> new <spaceID|-> <agent|->     (prints the new pane)
+//   arcty-remote --profile <file> close <tabID>
+//   arcty-remote --profile <file> chat <paneID>
 //
 // ARCTY_REMOTE_VIA=relay skips direct addresses and connects through the relay only.
 
@@ -119,9 +122,10 @@ case "pair":
     print("paired")
 case "state":
     let state = await nextState()
+    print("features: \((hello.features ?? []).joined(separator: ",")); agents: \((state.agents ?? []).joined(separator: ","))")
     for pane in state.panes {
         let space = state.spaces.first { $0.id == pane.spaceID }?.name ?? "?"
-        print([pane.id, space, pane.name, pane.agent.isEmpty ? "-" : pane.agent, pane.activity.rawValue, pane.topic ?? "", pane.folder].joined(separator: "\t"))
+        print([pane.id, pane.tabID, space, pane.name, pane.agent.isEmpty ? "-" : pane.agent, pane.activity.rawValue, pane.topic ?? "", pane.folder].joined(separator: "\t"))
     }
 case "screen":
     guard args.count >= 2 else { fail("screen <paneID>") }
@@ -149,6 +153,47 @@ case "send", "key":
     }
     let after = await nextScreen()
     print(stripVT(after.vt))
+case "new":
+    guard args.count >= 3 else { fail("new <spaceID|-> <agent|->") }
+    _ = await nextState()
+    channel.send(ClientMessage.newTab(spaceID: args[1] == "-" ? nil : args[1], agent: args[2] == "-" ? "" : args[2]))
+    while true {
+        switch await inbox.next() {
+        case .opened(let paneID): print(paneID)
+        case .error(let text): fail(text)
+        default: continue
+        }
+        break
+    }
+case "close":
+    guard args.count >= 2 else { fail("close <tabID>") }
+    let before = await nextState()
+    channel.send(ClientMessage.closeTab(tabID: args[1]))
+    while true {
+        switch await inbox.next() {
+        case .state(let s) where s.panes.count != before.panes.count: print("closed; \(s.panes.count) panes left")
+        case .error(let text): fail(text)
+        default: continue
+        }
+        break
+    }
+case "chat":
+    guard args.count >= 2 else { fail("chat <paneID>") }
+    channel.send(ClientMessage.watchChat(paneID: args[1]))
+    let deadline = Date().addingTimeInterval(Double(ProcessInfo.processInfo.environment["ARCTY_CHAT_WAIT"] ?? "") ?? 30)
+    while Date() < deadline {
+        guard case .chat(let chat) = await inbox.next() else { continue }
+        FileHandle.standardError.write(Data("chat: found=\(chat.found) items=\(chat.items.count)\n".utf8))
+        guard chat.found else { continue }
+        for item in chat.items.suffix(Int(ProcessInfo.processInfo.environment["ARCTY_CHAT_LAST"] ?? "") ?? 12) {
+            var line = "[\(item.role.rawValue)] " + item.text.prefix(70).replacingOccurrences(of: "\n", with: " ⏎ ")
+            if let tool = item.tool {
+                line += "  {\(tool.name)\(tool.added.map { " +\($0)" } ?? "")\(tool.removed.map { " -\($0)" } ?? "")\(tool.failed == true ? " FAILED" : "")}"
+            }
+            print(line)
+        }
+        break
+    }
 default:
     fail("unknown command \(command)")
 }

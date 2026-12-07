@@ -24,6 +24,31 @@ struct HelloAndRelayTests {
         #expect(PairingLink(url: direct.url)?.relay == nil)
     }
 
+    @Test func unknownChatRoleDecodesAsNote() throws {
+        let json = Data(#"{"id":"1","role":"summary","text":"x"}"#.utf8)
+        #expect(try JSONDecoder().decode(RemoteChatItem.self, from: json).role == .note)
+    }
+
+    @Test func featuresAndNewMessagesRoundTrip() throws {
+        let hello = ServerHello(macID: "mac", macName: "Mac", appVersion: "1", features: [RemoteFeature.tabs, RemoteFeature.chat])
+        #expect(try RemoteCoding.decode(ServerHello.self, from: RemoteCoding.encode(hello)).features == ["tabs", "chat"])
+        let messages: [ClientMessage] = [.newTab(spaceID: nil, agent: "claude"), .closeTab(tabID: "t"), .watchChat(paneID: "p"), .watchChat(paneID: nil)]
+        for message in messages {
+            #expect(try RemoteCoding.decode(ClientMessage.self, from: RemoteCoding.encode(message)) == message)
+        }
+        let chat = ServerMessage.chat(RemoteChat(paneID: "p", found: true, items: [RemoteChatItem(id: "1", role: .assistant, text: "**Done**")]))
+        #expect(try RemoteCoding.decode(ServerMessage.self, from: RemoteCoding.encode(chat)) == chat)
+    }
+
+    /// A phone from before tabs and chat reads a newer Mac's state: the extra field is ignored.
+    @Test func stateWithAgentsDecodesWithoutThem() throws {
+        let state = RemoteState(spaces: [], panes: [], agents: ["claude"])
+        let decoded = try RemoteCoding.decode(RemoteState.self, from: RemoteCoding.encode(state))
+        #expect(decoded.agents == ["claude"])
+        let old = "{\"spaces\":[],\"panes\":[]}"
+        #expect(try RemoteCoding.decode(RemoteState.self, from: Data(old.utf8)).agents == nil)
+    }
+
     /// The relay (relay/src/index.js) computes the same hashes; these values pin both sides.
     @Test func relayHashesMatchTheRelay() {
         let secret = String(repeating: "00", count: 32)

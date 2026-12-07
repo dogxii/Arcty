@@ -693,9 +693,9 @@ public final class WorkspaceStore: ObservableObject {
     /// as if they had typed it: their PATH / rc setup applies, it lands in shell history, and the
     /// pane drops back to the shell when the agent exits instead of closing.
     @discardableResult
-    public func createAgentTab(_ agent: AgentCLI, cwd: String? = nil, command: String? = nil) -> WorkspaceTab? {
+    public func createAgentTab(_ agent: AgentCLI, in spaceID: String? = nil, cwd: String? = nil, command: String? = nil) -> WorkspaceTab? {
         guard let exe = agent.executable else { return nil }
-        let tab = createTab(cwd: cwd ?? preferredNewTabDirectory(), title: agent.displayName)
+        let tab = createTab(in: spaceID, cwd: cwd ?? (spaceID == nil ? preferredNewTabDirectory() : nil), title: agent.displayName)
         if let paneID = tab.rootNode.allTerminalPaneIDs.first {
             let text = (command ?? exe) + "\r"
             if ZmxSessionManager.shared.executablePath != nil {

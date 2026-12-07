@@ -14,6 +14,9 @@ final class DemoEngine {
     private let deliver: (ServerMessage) -> Void
     private var panes: [Pane] = []
     private var watched: String?
+    private var watchedChat: String?
+    /// Conversations of the Claude and Codex panes, as their chat shows them.
+    private var chats: [String: [RemoteChatItem]] = [:]
     private var ticker: Task<Void, Never>?
 
     private static let esc = "\u{1B}["
@@ -49,6 +52,11 @@ final class DemoEngine {
         }
     }
 
+    func watchChat(_ paneID: String?) {
+        watchedChat = paneID
+        if let paneID { pushChat(paneID) }
+    }
+
     func input(_ text: String, paneID: String) {
         guard let index = panes.firstIndex(where: { $0.remote.id == paneID }) else { return }
         var pane = panes[index]
@@ -58,6 +66,17 @@ final class DemoEngine {
             pane.remote.activity = .working
             pane.startedAt = Date()
             pane.lines = Self.header(agent) + ["", Self.c("2", "$ npm test -- auth"), "", Self.spinner(agent, "Running tests", 0)]
+            addChat(paneID, after: 3.6, .assistant, """
+                Fixed. The login page now keeps the page you came from and sends you back after signing in.
+
+                | Test | Result |
+                | --- | --- |
+                | redirects to the page you came from | ✓ passed |
+                | keeps the session after refresh | ✓ passed |
+                | rejects open redirects | ✓ passed |
+
+                **42 tests passed.**
+                """)
             schedule(after: 3.5, paneID: paneID) { p in
                 p.remote.activity = .finished
                 p.lines = Self.header(agent) + [
@@ -72,9 +91,11 @@ final class DemoEngine {
         case (.waiting, "3"), (.waiting, "3\r"), (_, "\u{1B}"):
             pane.remote.activity = .idle
             pane.lines = Self.header(agent) + ["", Self.c("2", "  ⎿ Cancelled. What should I do instead?"), "", Self.prompt()]
+            addChat(paneID, after: 0, .assistant, "Cancelled. What should I do instead?")
         case (_, "\u{03}"):
             pane.remote.activity = .idle
             pane.lines += ["", Self.c("31", "Interrupted by user"), Self.prompt()]
+            addChat(paneID, after: 0, .note, "Interrupted")
         case (.working, _):
             break
         default:
@@ -84,6 +105,8 @@ final class DemoEngine {
             pane.remote.topic = message.count > 40 ? String(message.prefix(40)) + "…" : message
             pane.startedAt = Date()
             pane.lines = Self.header(agent) + ["", Self.c("2", "> ") + message, "", Self.spinner(agent, "Thinking", 0)]
+            addChat(paneID, after: 0, .user, message)
+            addChat(paneID, after: 4.1, .assistant, "Done. This is the demo — pair your Mac to talk to real agents.")
             schedule(after: 4, paneID: paneID) { p in
                 p.remote.activity = .finished
                 p.lines = Self.header(agent) + ["", Self.c("2", "> ") + message, "",
@@ -107,6 +130,7 @@ final class DemoEngine {
                  lines: lines)
         }
         panes = []
+        chats = Self.demoChats()
         panes.append(pane("claude", web, "Claude", "claude", .waiting, "Fix the login redirect", "arcty-web", "fix/login", nil,
                           Self.header("claude") + [
                             "", Self.c("1", "●") + " The redirect loses the return URL. I'll fix it and run the auth tests.", "",
@@ -133,6 +157,77 @@ final class DemoEngine {
                            "  " + Self.c("2", "➜  Network: use --host to expose")]))
         panes.append(pane("agy", arcty, "Antigravity", "agy", .idle, "Docs for the remote protocol", "arcty", "docs/remote", nil,
                           Self.header("agy") + ["", "I wrote docs/remote/PROTOCOL.md. Anything else?", "", Self.prompt()]))
+    }
+
+    private static func demoChats() -> [String: [RemoteChatItem]] {
+        var n = 0
+        func item(_ role: RemoteChatItem.Role, _ text: String, _ tool: RemoteToolCall? = nil) -> RemoteChatItem {
+            n += 1
+            return RemoteChatItem(id: "demo-\(n)", role: role, text: tool.map { [$0.name, $0.detail].compactMap { $0 }.joined(separator: ": ") } ?? text, tool: tool)
+        }
+        return [
+            "claude": [
+                item(.user, "After signing in I always land on the dashboard, even when I opened a link to a project. Can you fix it?"),
+                item(.assistant, "I'll look at how the login page handles the return URL."),
+                item(.tool, "", RemoteToolCall(name: "Read", detail: "LoginPage.tsx")),
+                item(.tool, "", RemoteToolCall(name: "Grep", detail: "returnTo")),
+                item(.tool, "", RemoteToolCall(name: "Read", detail: "auth.ts")),
+                item(.tool, "", RemoteToolCall(name: "Read", detail: "middleware.ts")),
+                item(.assistant, """
+                    ## What's wrong
+                    The middleware sends you to `/login?returnTo=…`, but the login page **ignores** it:
+
+                    1. `LoginPage` calls `signIn()` and then always does `router.push("/")`.
+                    2. `returnTo` is never validated, so passing it straight through would allow *open redirects*.
+
+                    I'll read it, allow only paths on this site, and redirect there:
+
+                    ```ts
+                    const target = safeReturnTo(params.get("returnTo")) ?? "/"
+                    router.push(target)
+                    ```
+                    """),
+                item(.tool, "", RemoteToolCall(name: "Edit", detail: "LoginPage.tsx", added: 4, removed: 1)),
+                item(.tool, "", RemoteToolCall(name: "Edit", detail: "auth.ts", added: 14, removed: 2)),
+                item(.tool, "", RemoteToolCall(name: "Bash", detail: "Run the authentication test suite"))
+            ],
+            "codex": [
+                item(.user, "Move settings from JSON files to SQLite"),
+                item(.tool, "", RemoteToolCall(name: "Shell", detail: "rg -l 'settings.json' Sources")),
+                item(.assistant, """
+                    Settings are read in three places today:
+
+                    | File | Reads | Writes |
+                    | --- | --- | --- |
+                    | `ArctySettings.swift` | on launch | every change |
+                    | `WorkspaceStore.swift` | on launch | — |
+                    | `Migrations.swift` | once | once |
+
+                    Plan:
+                    - [x] Add a `settings` table with a schema version
+                    - [ ] Import the JSON file once, then keep it as a backup
+                    - [ ] Switch reads and writes to SQLite
+                    """),
+                item(.tool, "", RemoteToolCall(name: "Edit", detail: "ArctySettings.swift", added: 48, removed: 12)),
+                item(.tool, "", RemoteToolCall(name: "Shell", detail: "swift build", failed: true)),
+                item(.assistant, "The build failed on a missing `import SQLite3`. Fixing it and building again.")
+            ]
+        ]
+    }
+
+    private func addChat(_ paneID: String, after seconds: Double, _ role: RemoteChatItem.Role, _ text: String) {
+        guard chats[paneID] != nil else { return }
+        Task { [weak self] in
+            if seconds > 0 { try? await Task.sleep(for: .seconds(seconds)) }
+            guard let self else { return }
+            self.chats[paneID, default: []].append(RemoteChatItem(id: UUID().uuidString, role: role, text: text))
+            self.pushChat(paneID)
+        }
+    }
+
+    private func pushChat(_ paneID: String) {
+        guard watchedChat == paneID, let items = chats[paneID] else { return }
+        deliver(.chat(RemoteChat(paneID: paneID, found: true, items: items)))
     }
 
     private static func header(_ agent: String) -> [String] {

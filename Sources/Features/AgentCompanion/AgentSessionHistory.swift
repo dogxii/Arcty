@@ -80,6 +80,23 @@ enum AgentSessionHistory {
         return out
     }
 
+    /// The conversation a running Claude Code process is having, from the record Claude keeps
+    /// for each process (`~/.claude/sessions/<pid>.json`). Exact, unlike matching by folder,
+    /// and it follows `/clear`.
+    nonisolated static func claudeLiveSession(pid: pid_t) -> String? {
+        let url = home.appendingPathComponent(".claude/sessions/\(pid).json")
+        guard let data = try? Data(contentsOf: url),
+              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              (object["pid"] as? NSNumber)?.int32Value == pid,
+              let id = object["sessionId"] as? String, !id.isEmpty else { return nil }
+        // Left behind by an earlier process that had the same pid.
+        if let started = (object["startedAt"] as? NSNumber)?.doubleValue, let processStart = ProcessInspector.startTime(of: pid),
+           started / 1000 < processStart.timeIntervalSince1970 - 10 {
+            return nil
+        }
+        return id
+    }
+
     private static func claudeSession(_ file: URL) -> PastSession? {
         guard let head = read(file, bytes: 256 * 1024, fromEnd: false) else { return nil }
         var cwd: String?
@@ -228,7 +245,7 @@ enum AgentSessionHistory {
     }
 
     /// Not injected context: instructions files, environment blocks, command wrappers.
-    private static func isPrompt(_ text: String) -> Bool {
+    static func isPrompt(_ text: String) -> Bool {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return !t.isEmpty && !t.hasPrefix("<") && !t.hasPrefix("# AGENTS.md") && !t.contains("<INSTRUCTIONS>")
     }

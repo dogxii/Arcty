@@ -86,6 +86,19 @@ splices two WebSockets; the Noise IK channel runs end to end inside, one frame p
       Bonjour discovery and reconnect; agent list ("Needs you" first, by space); pane view with
       ANSI screen, detected choices (`1. Yes`, `Allow once`…), key bar (Esc ⇥ ↑ ↓ ^C ⏎),
       composer; demo mode for App Review.
+- [x] **Tabs and chat** (protocol 1 additions, announced in `ServerHello.features` so old and
+      new versions mix): the phone opens a tab with an agent or a shell (`newTab`, in the folder
+      ⌘T would use) and closes tabs like ⌘W (`closeTab`, restorable with ⇧⌘T). Claude Code and
+      Codex panes open as a chat (`watchChat`): the Mac reads the end of the agent's own
+      transcript (`AgentTranscript`, read-only) when it changes. Claude Code panes find their
+      conversation exactly through `~/.claude/sessions/<pid>.json`; Codex is matched by folder
+      (`ConversationKeeper`). Thinking, tool output, injected context and compaction summaries
+      are left out. Replies, menus and Stop (Esc) still
+      go to the terminal, so the agent and its permissions are the same either way.
+- [x] **Local alerts and badge** (`Notifier`, no push service): when a pane starts needing you
+      or finishes while the app isn't in front, a local notification (tap opens the pane); the
+      app icon's badge counts panes that need you. Heard while connected: in front, ~25 s after
+      leaving (background task), and in `BGAppRefreshTask` checks when iOS grants them.
 - [ ] **M4 Push** (deferred; protocol leaves room: hellos are Codable, a later optional
       `pushToken` field stays compatible with v1) — when the app isn't open. Needs an APNs key, which can't ship inside the Mac
       app: a tiny relay (e.g. Cloudflare Worker) holds it; payloads are end-to-end encrypted and
@@ -113,7 +126,8 @@ in iOS text (Settings › iPhone, Show Pairing Code) stay English, since the Mac
 Check with `xcrun simctl launch <device> dev.arcty.remote.dev -AppleLanguages "(zh-Hans)"`.
 
 Simulator hooks (DEBUG builds, pass with `SIMCTL_CHILD_` prefix to `xcrun simctl launch`):
-`ARCTY_DEMO=1`, `ARCTY_PAIR_LINK=<arcty://pair…>`, `ARCTY_OPEN_PANE=<paneID>`, `ARCTY_DEBUG_PICK=<n>`.
+`ARCTY_DEMO=1`, `ARCTY_PAIR_LINK=<arcty://pair…>`, `ARCTY_OPEN_PANE=<paneID>`, `ARCTY_DEBUG_PICK=<n>`,
+`ARCTY_DEBUG_INPUT=<text>` (typed into the open pane), `ARCTY_DEBUG_NEW_TAB=1`, `ARCTY_DEBUG_SHOW_SETTINGS=1`.
 
 ## Testing without a phone
 
@@ -125,6 +139,9 @@ $R --profile /tmp/phone.json pair "$(cat /tmp/link.txt)"
 $R --profile /tmp/phone.json state            # panes, agents, activity
 $R --profile /tmp/phone.json screen <paneID>  # what the phone would show
 $R --profile /tmp/phone.json key <paneID> enter
+$R --profile /tmp/phone.json new <spaceID|-> <agent|->  # open a tab (- = current space / a shell)
+$R --profile /tmp/phone.json close <tabID>
+$R --profile /tmp/phone.json chat <paneID>    # the conversation as the phone's chat shows it
 ```
 
 The dev profile listens on 47822, the everyday app on 47821.

@@ -47,6 +47,9 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSBonjourServices: [_arcty._tcp]
+        # Background checks for agents that need you (Notifier); there's no push service yet.
+        UIBackgroundModes: [fetch]
+        BGTaskSchedulerPermittedIdentifiers: [dev.arcty.remote.refresh]
         # Only Apple's built-in crypto (CryptoKit), standard algorithms; see docs/remote/PLAN.md.
         ITSAppUsesNonExemptEncryption: false
         CFBundleURLTypes:

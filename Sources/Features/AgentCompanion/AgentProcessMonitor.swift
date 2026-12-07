@@ -25,6 +25,10 @@ public final class AgentProcessMonitor {
     /// zmx session name → pid of its shell. Session pids never change, so `zmx list` only runs
     /// when a session is new or its cached pid died.
     private var sessionPIDs: [String: pid_t] = [:]
+    /// Pane → pid of the agent running in it.
+    private var agentPIDs: [String: pid_t] = [:]
+
+    func agentPID(for paneID: String) -> pid_t? { agentPIDs[paneID] }
     private var screenSignals: [String: ScreenSignals] = [:]
     private var workingSince: [String: Date] = [:]
     /// Panes whose agent just posted its own desktop notification (OSC 9/777): skip ours for a bit.
@@ -128,6 +132,7 @@ public final class AgentProcessMonitor {
         let sessionPID: pid_t?
         let branch: String?
         let agent: AgentCLI
+        var agentPID: pid_t?
         let ports: [Int]
         let runningCommand: String?
         let screen: ScreenSignals?
@@ -167,6 +172,7 @@ public final class AgentProcessMonitor {
         for report in reports {
             live.insert(report.paneID)
             sessionPIDs[report.sessionName] = report.sessionPID
+            agentPIDs[report.paneID] = report.agentPID
             if let screen = report.screen {
                 screenSignals[report.paneID] = screen
             } else if report.agent == .none {
@@ -198,6 +204,7 @@ public final class AgentProcessMonitor {
         }
         // Forget panes that were closed.
         screenSignals = screenSignals.filter { live.contains($0.key) }
+        agentPIDs = agentPIDs.filter { live.contains($0.key) }
         workingSince = workingSince.filter { live.contains($0.key) }
         agentNotifiedAt = agentNotifiedAt.filter { live.contains($0.key) && Date().timeIntervalSince($0.value) < 60 }
     }
@@ -359,6 +366,7 @@ public final class AgentProcessMonitor {
                 sessionPID: rootPID,
                 branch: branch,
                 agent: agent,
+                agentPID: agentProcess?.0.pid,
                 ports: ports.sorted(),
                 runningCommand: foreground,
                 screen: screen,

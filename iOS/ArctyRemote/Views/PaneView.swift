@@ -15,6 +15,8 @@ struct PaneView: View {
     @State private var failedTick = 0
     @FocusState private var composing: Bool
     @AppStorage("terminalFontSize") private var fontSize: Double = 12
+    /// Agents whose conversation the Mac can read open as a chat, unless the terminal was picked.
+    @AppStorage("preferChat") private var preferChat = true
     /// Follows Dynamic Type: the chosen terminal size grows with the system text size.
     @ScaledMetric(relativeTo: .body) private var bodySize: CGFloat = 17
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -24,13 +26,27 @@ struct PaneView: View {
     private var prompt: ScreenPrompt? { pane?.agent.isEmpty == false ? screen?.prompt : nil }
     private var online: Bool { connection.canSend }
     private var palette: TerminalPalette { TerminalPalette(connection.state?.theme) }
+    private var chatAvailable: Bool {
+        connection.features.contains(RemoteFeature.chat) && ["claude", "codex"].contains(pane?.agent ?? "")
+    }
+    private var showingChat: Bool { chatAvailable && preferChat }
     /// Width the terminal text has, for separators drawn across it.
     @State private var screenWidth: CGFloat = 360
 
     var body: some View {
         let prompt = self.prompt
         VStack(spacing: 0) {
-            screenView
+            if showingChat {
+                ChatView(chat: connection.chats[paneID], agent: pane?.agent ?? "", activity: pane?.activity ?? .idle) {
+                    preferChat = false
+                }
+                if pane?.activity == .working, prompt == nil, !composing {
+                    StopBar { if connection.press(.escape, in: paneID) { sentTick += 1 } else { failedTick += 1 } }
+                        .disabled(!online)
+                }
+            } else {
+                screenView
+            }
             if let prompt, !composing {
                 ChoicePanel(prompt: prompt, maxHeight: verticalSizeClass == .compact ? 120 : 300) { choice in
                     guard connection.send("\(choice.number)", submit: false, to: paneID) else { return failedTick += 1 }
@@ -40,10 +56,12 @@ struct PaneView: View {
                 .disabled(!online || answeredRevision == screen?.revision)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            KeyBar { key in
-                if connection.press(key, in: paneID) { sentTick += 1 } else { failedTick += 1 }
+            if !showingChat {
+                KeyBar { key in
+                    if connection.press(key, in: paneID) { sentTick += 1 } else { failedTick += 1 }
+                }
+                .disabled(!online)
             }
-            .disabled(!online)
             Composer(placeholder: placeholder, focused: $composing, sendImage: { data in
                 let sent = connection.sendImage(data, to: paneID)
                 if sent { sentTick += 1 } else { failedTick += 1 }
@@ -54,7 +72,7 @@ struct PaneView: View {
                 return sent
             }
         }
-        .background(palette.background)
+        .background(showingChat ? Theme.background : palette.background)
         .safeAreaInset(edge: .top, spacing: 0) {
             if !online, pane != nil { OfflineStrip(connection: connection) }
         }
@@ -64,29 +82,54 @@ struct PaneView: View {
         .animation(.snappy, value: online)
         .navigationBarTitleDisplayMode(.inline)
         // Solid bar: terminal text scrolling under a translucent title is hard to read.
-        .toolbarBackground(palette.background, for: .navigationBar)
+        .toolbarBackground(showingChat ? Theme.background : palette.background, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .principal) { header }
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button("Larger Text", systemImage: "textformat.size.larger") { fontSize = min(18, fontSize + 1) }
-                    Button("Smaller Text", systemImage: "textformat.size.smaller") { fontSize = max(8, fontSize - 1) }
-                } label: {
-                    Image(systemName: "textformat.size")
+            if chatAvailable {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        preferChat.toggle()
+                    } label: {
+                        Image(systemName: showingChat ? "terminal" : "text.bubble")
+                    }
+                    .accessibilityLabel(showingChat ? "Show Terminal" : "Show Chat")
                 }
-                .accessibilityLabel("Text Size")
+            }
+            if !showingChat {
+                ToolbarItem(placement: .topBarTrailing) {
+                    textSizeMenu
+                }
             }
         }
         .sensoryFeedback(.impact(weight: .light), trigger: sentTick)
         .sensoryFeedback(.error, trigger: failedTick)
-        .onAppear { connection.watch(paneID) }
-        .onDisappear { connection.unwatch(paneID) }
+        .onAppear {
+            connection.watch(paneID)
+            if showingChat { connection.watchChat(paneID) }
+        }
+        .onDisappear {
+            connection.unwatch(paneID)
+            connection.unwatchChat(paneID)
+        }
+        // Done while you watch it here: nothing left to tell you about.
+        .onChange(of: pane?.activity) { _, activity in
+            if activity == .finished, UIApplication.shared.applicationState == .active { connection.seen(paneID) }
+        }
+        .onChange(of: showingChat) { _, chat in
+            if chat { connection.watchChat(paneID) } else { connection.unwatchChat(paneID) }
+        }
         .onChange(of: prompt?.choices.map(\.label)) { _, labels in
             guard labels != nil, let pane else { return }
             AccessibilityNotification.Announcement(String(localized: "\(AgentInfo.name(pane.agent)) is asking: \(prompt?.question ?? String(localized: "choose an option"))")).post()
         }
         #if DEBUG
+        .task {
+            // Simulator testing: `ARCTY_DEBUG_INPUT=<text>` types it (control characters too).
+            guard let text = ProcessInfo.processInfo.environment["ARCTY_DEBUG_INPUT"] else { return }
+            try? await Task.sleep(for: .seconds(2))
+            connection.send(text, submit: false, to: paneID)
+        }
         .task {
             // Simulator testing: `ARCTY_DEBUG_IMAGE=<path>` sends that picture as if picked.
             guard let path = ProcessInfo.processInfo.environment["ARCTY_DEBUG_IMAGE"],
@@ -115,6 +158,16 @@ struct PaneView: View {
                     .background(Theme.background)
             }
         }
+    }
+
+    private var textSizeMenu: some View {
+        Menu {
+            Button("Larger Text", systemImage: "textformat.size.larger") { fontSize = min(18, fontSize + 1) }
+            Button("Smaller Text", systemImage: "textformat.size.smaller") { fontSize = max(8, fontSize - 1) }
+        } label: {
+            Image(systemName: "textformat.size")
+        }
+        .accessibilityLabel("Text Size")
     }
 
     private var header: some View {
@@ -247,6 +300,28 @@ private struct Composer: View {
         let text = trimmed
         guard !text.isEmpty else { return }
         if send(text) { draft = "" }
+    }
+}
+
+/// While the agent works, in the chat: stops it (Esc, as on the Mac).
+private struct StopBar: View {
+    let stop: () -> Void
+
+    var body: some View {
+        HStack {
+            Spacer()
+            Button(action: stop) {
+                Label("Stop", systemImage: "stop.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(Theme.control, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .frame(minHeight: 44)
+            Spacer()
+        }
+        .background(Theme.background)
     }
 }
 

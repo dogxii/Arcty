@@ -6,6 +6,10 @@ struct ArctyRemoteApp: App {
     @StateObject private var library = MacLibrary.shared
     @Environment(\.scenePhase) private var phase
 
+    init() {
+        Notifier.shared.start()
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView()
@@ -14,12 +18,18 @@ struct ArctyRemoteApp: App {
                 .tint(Theme.accent)
         }
         .onChange(of: phase) { _, phase in
-            // Connected only while on screen: nothing runs on the Mac or the phone otherwise.
+            // Connected while on screen, and for a little while after (see Notifier).
             switch phase {
-            case .active: library.current?.activate()
-            case .background: library.current?.deactivate()
+            case .active:
+                Notifier.shared.stopLingering()
+                library.current?.activate()
+            case .background:
+                if let current = library.current { Notifier.shared.linger(current) }
             default: break
             }
+        }
+        .backgroundTask(.appRefresh(Notifier.refreshTask)) {
+            await Notifier.shared.refresh()
         }
     }
 }

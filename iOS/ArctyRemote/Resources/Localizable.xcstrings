@@ -21,6 +21,16 @@
         }
       }
     },
+    "%@ is working": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 正在工作"
+          }
+        }
+      }
+    },
     "%@ needs you": {
       "localizations": {
         "zh-Hans": {
@@ -47,6 +57,49 @@
     "%lld": {
       "shouldTranslate": false
     },
+    "%lld more steps": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "另外 %lld 步"
+          }
+        }
+      }
+    },
+    "+%lld": {
+      "shouldTranslate": false
+    },
+    "Alerts and Badge": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提醒与角标"
+          }
+        }
+      }
+    },
+    "Allow Notifications in Settings…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在“设置”中允许通知…"
+          }
+        }
+      }
+    },
+    "An alert when an agent needs you or is done, and their number on the app icon. Arcty Remote hears from your Mac while it's open, for half a minute after you leave it, and now and then in the background when iOS allows.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "智能体需要你或完成时提醒你，并在应用图标上显示数量。Arcty Remote 打开时、离开后半分钟内，以及 iOS 允许时在后台不定期地接收 Mac 的消息。"
+          }
+        }
+      }
+    },
     "Arcty Remote talks only to Macs you pair, end-to-end encrypted. It collects no data. Agent logos are trademarks of their owners.": {
       "localizations": {
         "zh-Hans": {
@@ -63,6 +116,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "GitHub 上的 Arcty"
+          }
+        }
+      }
+    },
+    "Attach Photo": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "附加照片"
           }
         }
       }
@@ -137,6 +200,36 @@
         }
       }
     },
+    "Close": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭"
+          }
+        }
+      }
+    },
+    "Close Tab": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭标签页"
+          }
+        }
+      }
+    },
+    "Close “%@”?": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要关闭“%@”吗？"
+          }
+        }
+      }
+    },
     "Connected to %@": {
       "localizations": {
         "zh-Hans": {
@@ -173,6 +266,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "Control C"
+          }
+        }
+      }
+    },
+    "Copied": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已拷贝"
+          }
+        }
+      }
+    },
+    "Copy": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拷贝"
+          }
+        }
+      }
+    },
+    "Copy Code": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拷贝代码"
           }
         }
       }
@@ -237,6 +360,16 @@
         }
       }
     },
+    "Edit": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "编辑"
+          }
+        }
+      }
+    },
     "Enter": {
       "localizations": {
         "zh-Hans": {
@@ -263,6 +396,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Esc 键"
+          }
+        }
+      }
+    },
+    "Failed": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "失败"
+          }
+        }
+      }
+    },
+    "Fetch": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "获取网页"
           }
         }
       }
@@ -347,12 +500,52 @@
         }
       }
     },
+    "Interrupted": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已中断"
+          }
+        }
+      }
+    },
+    "It shows up here once %@ saves it, usually after your first message.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 保存对话后就会显示在这里，通常是在你发出第一条消息之后。"
+          }
+        }
+      }
+    },
     "It was closed on your Mac. Go back to see your other agents.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "它已在 Mac 上关闭。返回即可查看其他 Agent。"
+          }
+        }
+      }
+    },
+    "Its tab on your Mac closes, with %lld more panes in it. Running processes keep going for a while, and ⇧⌘T on the Mac brings the tab back.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac 上它所在的标签页会关闭，里面另外的 %lld 个窗格也会一起关闭。正在运行的进程会继续运行一段时间，在 Mac 上按 ⇧⌘T 可以恢复这个标签页。"
+          }
+        }
+      }
+    },
+    "Its tab on your Mac closes. Running processes keep going for a while, and ⇧⌘T on the Mac brings the tab back.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac 上它所在的标签页会关闭。正在运行的进程会继续运行一段时间，在 Mac 上按 ⇧⌘T 可以恢复这个标签页。"
           }
         }
       }
@@ -437,6 +630,26 @@
         }
       }
     },
+    "New Tab": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建标签页"
+          }
+        }
+      }
+    },
+    "No Conversation Yet": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还没有对话"
+          }
+        }
+      }
+    },
     "No Tabs Open": {
       "localizations": {
         "zh-Hans": {
@@ -447,12 +660,32 @@
         }
       }
     },
+    "No messages yet.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还没有消息。"
+          }
+        }
+      }
+    },
     "Not connected": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "未连接"
+          }
+        }
+      }
+    },
+    "Notifications": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通知"
           }
         }
       }
@@ -503,6 +736,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "在 Mac 上的 Arcty 里打开标签页，就会显示在这里。"
+          }
+        }
+      }
+    },
+    "Opens a new tab in Arcty on your Mac, in the folder new tabs use there.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 Mac 上的 Arcty 中打开新标签页，使用那里新标签页的默认文件夹。"
           }
         }
       }
@@ -597,6 +840,16 @@
         }
       }
     },
+    "Read": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "读取"
+          }
+        }
+      }
+    },
     "Reconnecting to %@…": {
       "localizations": {
         "zh-Hans": {
@@ -637,6 +890,16 @@
         }
       }
     },
+    "Run": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "运行"
+          }
+        }
+      }
+    },
     "Running": {
       "localizations": {
         "zh-Hans": {
@@ -653,6 +916,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "屏幕"
+          }
+        }
+      }
+    },
+    "Search": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索"
           }
         }
       }
@@ -707,6 +980,26 @@
         }
       }
     },
+    "Show Chat": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示聊天"
+          }
+        }
+      }
+    },
+    "Show Terminal": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示终端"
+          }
+        }
+      }
+    },
     "Smaller Text": {
       "localizations": {
         "zh-Hans": {
@@ -717,12 +1010,62 @@
         }
       }
     },
+    "Space": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "空间"
+          }
+        }
+      }
+    },
+    "Start": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启动"
+          }
+        }
+      }
+    },
+    "Stop": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止"
+          }
+        }
+      }
+    },
     "Tab": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "Tab"
+          }
+        }
+      }
+    },
+    "Tap + to start an agent on your Mac.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "轻点 + 在 Mac 上启动一个智能体。"
+          }
+        }
+      }
+    },
+    "Terminal": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "终端"
           }
         }
       }
@@ -847,6 +1190,16 @@
         }
       }
     },
+    "Update To-dos": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新待办"
+          }
+        }
+      }
+    },
     "Version": {
       "localizations": {
         "zh-Hans": {
@@ -857,12 +1210,42 @@
         }
       }
     },
+    "Waiting for your answer": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等你确认"
+          }
+        }
+      }
+    },
+    "Web Search": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "网页搜索"
+          }
+        }
+      }
+    },
     "Working": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "工作中"
+          }
+        }
+      }
+    },
+    "Write": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "写入"
           }
         }
       }
@@ -919,6 +1302,9 @@
           }
         }
       }
+    },
+    "−%lld": {
+      "shouldTranslate": false
     }
   },
   "version": "1.0"
