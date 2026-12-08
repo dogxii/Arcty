@@ -219,14 +219,59 @@ private struct UpdatesSection: View {
     var body: some View {
         Section {
             Toggle("Check for updates automatically", isOn: $settings.checkForUpdates)
-            if case .available(let release) = updates.status {
+            switch updates.status {
+            case .available(let release):
                 LabeledContent {
-                    Button("Download…") { NSWorkspace.shared.open(release.page) }
+                    HStack(spacing: DS.Space.md) {
+                        if updates.canInstallInPlace, release.dmgURL != nil {
+                            Button("Release Notes…") { NSWorkspace.shared.open(release.page) }
+                            Button("Update Now") { updates.install(release) }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                        } else {
+                            Button("Download…") { NSWorkspace.shared.open(release.page) }
+                        }
+                    }
                 } label: {
                     Text("Arcty \(release.version.description) is available")
                     if let current = updates.current { Text("You have \(current.description).") }
                 }
-            } else {
+            case .downloading(let release, let progress):
+                LabeledContent {
+                    HStack(spacing: DS.Space.md) {
+                        if let progress {
+                            ProgressView(value: progress)
+                                .frame(width: 90)
+                        } else {
+                            ProgressView().controlSize(.small)
+                        }
+                        Button("Cancel") { updates.cancelInstall() }
+                    }
+                } label: {
+                    Text("Downloading Arcty \(release.version.description)…")
+                    if let progress {
+                        Text("\(Int(progress * 100))%")
+                            .monospacedDigit()
+                    }
+                }
+            case .installing(let release):
+                LabeledContent {
+                    ProgressView().controlSize(.small)
+                } label: {
+                    Text("Installing Arcty \(release.version.description)…")
+                    Text("Arcty will reopen automatically with your sessions intact.")
+                }
+            case .installFailed(let release, let reason):
+                LabeledContent {
+                    HStack(spacing: DS.Space.md) {
+                        Button("Download…") { NSWorkspace.shared.open(release.page) }
+                        Button("Retry") { updates.install(release) }
+                    }
+                } label: {
+                    Text("Update failed")
+                    Text(reason)
+                }
+            default:
                 LabeledContent {
                     Button("Check Now") { updates.check(userInitiated: true) }
                         .disabled(updates.current == nil || updates.status == .checking)
@@ -238,7 +283,7 @@ private struct UpdatesSection: View {
         } header: {
             Text("Updates")
         } footer: {
-            Footnote("Arcty only reads the list of releases on GitHub. To update, download the new version and replace the app: your tabs and running sessions are kept.")
+            Footnote("Checks GitHub Releases once a day. Installing an update restarts Arcty while keeping your tabs and running sessions.")
         }
     }
 

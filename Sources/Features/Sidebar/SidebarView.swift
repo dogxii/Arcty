@@ -26,6 +26,7 @@ public struct SidebarView: View {
     @State private var worktrees: [GitWorktreeInfo] = []
     @State private var worktreeRepoRoot: String?
     @AppStorage("sidebar.worktreesExpanded") private var worktreesExpanded: Bool = false
+    @AppStorage("sidebar.spacesAsList") private var spacesAsList: Bool = false
     @State private var blueprintsExpanded: Bool = true
     @Namespace private var selectionNamespace
     /// The spaces strip: all of it, and the part on screen ("+" becomes a menu when they differ).
@@ -80,7 +81,11 @@ public struct SidebarView: View {
     public var body: some View {
         let p = theme.palette
         VStack(spacing: 0) {
-            spacesStrip(palette: p)
+            if spacesAsList {
+                spacesList(palette: p)
+            } else {
+                spacesStrip(palette: p)
+            }
 
             ScrollView(.vertical, showsIndicators: false) {
                 LazyVStack(alignment: .leading, spacing: DS.Sidebar.rowSpacing) {
@@ -158,6 +163,63 @@ public struct SidebarView: View {
         .padding(.bottom, DS.Space.md)
     }
 
+    /// Vertical Spaces list ("one row per space") for direct one-click switching without horizontal
+    /// scrolling. The trailing "+" opens a small menu to add a space or switch back to the strip.
+    private func spacesList(palette p: ThemeEngine.Palette) -> some View {
+        VStack(alignment: .leading, spacing: DS.Sidebar.rowSpacing) {
+            HStack(spacing: DS.Space.xs) {
+                Text("Spaces")
+                    .font(DS.groupLabel)
+                    .foregroundColor(p.textMuted.swiftUIColor)
+                Spacer(minLength: DS.Space.xs)
+                Button {
+                    SpacesMenu.showListMenu(
+                        newSpace: onCreateSpace,
+                        toggleLayout: { withAnimation(DS.spring) { spacesAsList = false } }
+                    )
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 11, weight: .medium))
+                        .frame(width: DS.Sidebar.iconColumn, height: DS.Sidebar.iconColumn)
+                }
+                .buttonStyle(GhostButtonStyle(palette: p))
+                .help("New Space, Switch Spaces Layout")
+                .accessibilityLabel("Spaces")
+            }
+            .padding(.horizontal, DS.Sidebar.rowPadding)
+            .frame(height: DS.Sidebar.sectionHeaderHeight)
+
+            let rows = VStack(alignment: .leading, spacing: DS.Sidebar.rowSpacing) {
+                ForEach(store.state.spaces) { space in
+                    SpaceListRow(
+                        space: space,
+                        isSelected: space.id == store.state.activeSpaceID,
+                        color: spaceColor(space, p),
+                        palette: p,
+                        selectionNamespace: selectionNamespace,
+                        select: { withAnimation(DS.spring) { store.selectSpace(space.id) } }
+                    )
+                    .contextMenu { spaceActions(space) }
+                }
+            }
+            if store.state.spaces.count > 6 {
+                ScrollView(.vertical, showsIndicators: false) { rows }
+                    .frame(maxHeight: 180)
+            } else {
+                rows
+            }
+
+            Rectangle()
+                .fill(p.hairlineBorder.swiftUIColor)
+                .frame(height: 1)
+                .padding(.horizontal, DS.Sidebar.rowPadding)
+                .padding(.top, DS.Space.sm)
+                .padding(.bottom, DS.Space.xs)
+        }
+        .padding(.horizontal, DS.Sidebar.inset)
+        .padding(.bottom, DS.Space.xs)
+    }
+
     private func spaceColor(_ space: Space, _ p: ThemeEngine.Palette) -> Color {
         (NSColor(hex: space.accentHex) ?? p.accent).swiftUIColor
     }
@@ -200,19 +262,27 @@ public struct SidebarView: View {
                 .frame(width: DS.Sidebar.iconColumn, height: DS.Sidebar.iconColumn)
         }
         .buttonStyle(GhostButtonStyle(palette: p))
+        .contextMenu {
+            Button("New Space from Folder…", action: onCreateSpace)
+            Divider()
+            Button("Show Spaces as List") {
+                withAnimation(DS.spring) { spacesAsList = true }
+            }
+        }
         .help("New Space from Folder… (⇧⌘N)")
         .accessibilityLabel("New Space from Folder")
     }
 
     /// "+" when some spaces are scrolled out of sight: the same button, opening a menu of every
-    /// space by name (the current one checked), then New Space.
+    /// space by name (the current one checked), then New Space and the layout toggle.
     private func spacesMenu(palette p: ThemeEngine.Palette) -> some View {
         Button {
             SpacesMenu.show(
                 spaces: store.state.spaces,
                 current: store.state.activeSpaceID,
                 select: { id in withAnimation(DS.spring) { store.selectSpace(id) } },
-                newSpace: onCreateSpace
+                newSpace: onCreateSpace,
+                toggleLayout: { withAnimation(DS.spring) { spacesAsList = true } }
             )
         } label: {
             Image(systemName: "plus")
@@ -220,7 +290,7 @@ public struct SidebarView: View {
                 .frame(width: DS.Sidebar.iconColumn, height: DS.Sidebar.iconColumn)
         }
         .buttonStyle(GhostButtonStyle(palette: p))
-        .help("All Spaces, New Space")
+        .help("All Spaces, New Space, Layout")
         .accessibilityLabel("Spaces")
     }
 
@@ -258,6 +328,10 @@ public struct SidebarView: View {
                     store.setSpaceColor(spaceID: space.id, hex: hex)
                 }
             }
+        }
+        Divider()
+        Button(spacesAsList ? "Show Spaces as Strip" : "Show Spaces as List") {
+            withAnimation(DS.spring) { spacesAsList.toggle() }
         }
         if store.state.spaces.count > 1 {
             Divider()
@@ -319,8 +393,8 @@ public struct SidebarView: View {
         .padding(.top, DS.Sidebar.sectionSpacing - DS.Sidebar.rowSpacing)
     }
 
-    /// Only says something when there is something to say: the zmx warning, and a brief
-    /// "Reopen" right after a tab closes (⇧⌘T and File › Reopen Closed Tab work any time).
+    /// Only says something when there is something to say: the zmx warning, a quiet update
+    /// prompt when a newer version is available, and a brief "Reopen" right after a tab closes.
     @ViewBuilder
     private func footer(palette p: ThemeEngine.Palette) -> some View {
         let zmxMissing = ZmxSessionManager.shared.executablePath == nil
@@ -332,6 +406,7 @@ public struct SidebarView: View {
                     .lineLimit(3)
                     .padding(.horizontal, DS.Sidebar.rowPadding)
             }
+            UpdateFooterRow(palette: p)
             ReopenHint(closedAt: store.state.closedTabs.map(\.closedAt).max(), palette: p) {
                 _ = store.reopenLastClosedTab()
             }
@@ -814,11 +889,15 @@ private struct SidebarTabRow: View {
         return parts.joined(separator: " · ") + "\nDouble-click to rename"
     }
 
+    private var showsNestedPanes: Bool {
+        !nestedPanes.isEmpty && (isSelected || tab.isKeptExpanded)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             mainRow
-            // Panes of the selected tab only; other tabs stay one line.
-            if isSelected, !nestedPanes.isEmpty {
+            // Panes of the selected tab, or any split tab the user chose to keep expanded.
+            if showsNestedPanes {
                 let names = store.paneNames(in: tab)
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(nestedPanes) { pane in
@@ -837,7 +916,7 @@ private struct SidebarTabRow: View {
                 .padding(.bottom, DS.Space.xs)
             }
         }
-        .animation(DS.spring, value: isSelected)
+        .animation(DS.spring, value: showsNestedPanes)
     }
 
     private func nestedPaneRow(_ pane: PaneMetadata, name: String) -> some View {
@@ -883,6 +962,16 @@ private struct SidebarTabRow: View {
         .transition(.opacity.combined(with: .move(edge: .top)))
         .contentShape(Rectangle())
         .onTapGesture { store.focusPane(pane.id) }
+        .contextMenu {
+            if pane.agentCLI.canResume {
+                sessionCopyMenu(for: pane, leadingDivider: false)
+                Divider()
+            }
+            Button("Copy Folder Path") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(pane.cwd, forType: .string)
+            }
+        }
         .help([name, pane.agentTopic, WorkspaceStore.folderLabel(for: pane.cwd)].compactMap { $0 }.joined(separator: " — "))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([pane.agentCLI != .none ? pane.agentCLI.displayName : nil, title, pane.activity.statusWord].compactMap { $0 }.joined(separator: ", "))
@@ -914,15 +1003,33 @@ private struct SidebarTabRow: View {
                     .lineLimit(1)
             }
 
-            if isHovered && !tab.isPinned {
-                Button(action: onClose) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .semibold))
-                        .frame(width: DS.Sidebar.trailingButton, height: DS.Sidebar.trailingButton)
+            if isHovered && (!nestedPanes.isEmpty || !tab.isPinned) {
+                HStack(spacing: DS.Space.xxs) {
+                    if !nestedPanes.isEmpty {
+                        Button {
+                            withAnimation(DS.spring) { store.toggleKeepExpanded(tabID: tab.id) }
+                        } label: {
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 10, weight: .semibold))
+                                .rotationEffect(.degrees(tab.isKeptExpanded ? 180 : 0))
+                                .frame(width: DS.Sidebar.trailingButton, height: DS.Sidebar.trailingButton)
+                        }
+                        .buttonStyle(GhostButtonStyle(palette: palette))
+                        .frame(width: tab.isPinned ? DS.Sidebar.iconColumn : DS.Sidebar.trailingButton)
+                        .help(tab.isKeptExpanded ? "Auto-Collapse Panes" : "Keep Panes Expanded")
+                        .accessibilityLabel(tab.isKeptExpanded ? "Auto-Collapse Panes" : "Keep Panes Expanded")
+                    }
+                    if !tab.isPinned {
+                        Button(action: onClose) {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10, weight: .semibold))
+                                .frame(width: DS.Sidebar.trailingButton, height: DS.Sidebar.trailingButton)
+                        }
+                        .buttonStyle(GhostButtonStyle(palette: palette))
+                        .frame(width: DS.Sidebar.iconColumn)
+                        .help("Close Tab")
+                    }
                 }
-                .buttonStyle(GhostButtonStyle(palette: palette))
-                .frame(width: DS.Sidebar.iconColumn)
-                .help("Close Tab")
                 .transition(.opacity)
             }
         }
@@ -952,11 +1059,19 @@ private struct SidebarTabRow: View {
             Button(tab.isPinned ? "Unpin Tab" : "Pin Tab") {
                 store.togglePin(tabID: tab.id)
             }
+            if !nestedPanes.isEmpty {
+                Button(tab.isKeptExpanded ? "Auto-Collapse Panes" : "Keep Panes Expanded") {
+                    withAnimation(DS.spring) { store.toggleKeepExpanded(tabID: tab.id) }
+                }
+            }
             Button("Duplicate Tab") {
                 store.duplicateTab(tabID: tab.id)
             }
             Button("Save Tab as Blueprint…") {
                 onSaveBlueprint()
+            }
+            if let pane = primaryPane, pane.agentCLI.canResume {
+                sessionCopyMenu(for: pane, leadingDivider: true)
             }
             Divider()
             // Not destructive: ⇧⌘T brings it back.
@@ -974,6 +1089,33 @@ private struct SidebarTabRow: View {
     /// What the tab is called with no custom name: what Rename falls back to when cleared.
     private var autoTitle: String {
         primaryPane.map { WorkspaceStore.folderLabel(for: $0.cwd) } ?? displayTitle
+    }
+
+    @ViewBuilder
+    private func sessionCopyMenu(for pane: PaneMetadata, leadingDivider: Bool) -> some View {
+        let sessionID = AgentSessionHistory.liveSessionID(
+            for: pane,
+            pid: AgentProcessMonitor.shared.agentPID(for: pane.id)
+        )
+        if leadingDivider { Divider() }
+        Button("Copy Handoff Prompt") {
+            AgentSessionHistory.copy(.handoffPrompt, for: pane, sessionID: sessionID)
+        }
+        .disabled(sessionID == nil)
+        Menu("Copy Session") {
+            Button("Session ID") {
+                AgentSessionHistory.copy(.sessionID, for: pane, sessionID: sessionID)
+            }
+            Button("Transcript Path") {
+                AgentSessionHistory.copy(.transcriptPath, for: pane, sessionID: sessionID)
+            }
+            if pane.agentCLI.resumeCommand(sessionID: sessionID ?? "") != nil {
+                Button("Resume Command") {
+                    AgentSessionHistory.copy(.resumeCommand, for: pane, sessionID: sessionID)
+                }
+            }
+        }
+        .disabled(sessionID == nil)
     }
 
     private var accessibilityTitle: String {
@@ -1131,6 +1273,137 @@ final class SpaceColorPanel: NSObject {
     }
 }
 
+/// Whisper-quiet bottom-left update entry: invisible until a newer version is found, and
+/// dismissible per version on hover. Clicking downloads and installs in place.
+private struct UpdateFooterRow: View {
+    let palette: ThemeEngine.Palette
+    @ObservedObject private var updates = UpdateChecker.shared
+    @State private var isHovered = false
+
+    var body: some View {
+        if updates.showsFooterPrompt {
+            HStack(spacing: DS.Sidebar.iconGap) {
+                Button(action: primaryAction) {
+                    HStack(spacing: DS.Sidebar.iconGap) {
+                        leadingIcon
+                            .frame(width: DS.Sidebar.iconColumn)
+                        Text(label)
+                            .font(DS.ui(DS.Text.small))
+                            .foregroundColor(isHovered ? palette.textPrimary.swiftUIColor : palette.textSecondary.swiftUIColor)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(isBusy)
+
+                if isHovered, let dismissAction {
+                    Button(action: dismissAction) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10, weight: .semibold))
+                            .frame(width: DS.Sidebar.trailingButton, height: DS.Sidebar.trailingButton)
+                    }
+                    .buttonStyle(GhostButtonStyle(palette: palette))
+                    .frame(width: DS.Sidebar.iconColumn)
+                    .help(isDownloading ? "Cancel Download" : "Hide for This Version")
+                }
+            }
+            .padding(.horizontal, DS.Sidebar.rowPadding)
+            .frame(height: DS.Sidebar.sectionHeaderHeight)
+            .background {
+                if isHovered {
+                    RoundedRectangle(cornerRadius: DS.radiusMedium, style: .continuous)
+                        .fill(palette.surfaceHover.swiftUIColor)
+                }
+            }
+            .onHover { h in withAnimation(DS.quickEase) { isHovered = h } }
+            .help(tooltip)
+            .transition(.opacity)
+        }
+    }
+
+    private var isDownloading: Bool {
+        if case .downloading = updates.status { return true }
+        return false
+    }
+
+    private var isBusy: Bool {
+        switch updates.status {
+        case .downloading, .installing: return true
+        default: return false
+        }
+    }
+
+    @ViewBuilder
+    private var leadingIcon: some View {
+        switch updates.status {
+        case .downloading, .installing:
+            ProgressView().controlSize(.mini)
+        case .installFailed:
+            Image(systemName: "exclamationmark.triangle")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundColor(palette.amberWaiting.swiftUIColor)
+        default:
+            Image(systemName: "arrow.down.circle")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(isHovered ? palette.textSecondary.swiftUIColor : palette.textMuted.swiftUIColor)
+        }
+    }
+
+    private var label: String {
+        switch updates.status {
+        case .available(let release):
+            return "Update \(release.version.description)"
+        case .downloading(_, let progress):
+            if let progress { return "Downloading \(Int(progress * 100))%…" }
+            return "Downloading update…"
+        case .installing:
+            return "Installing update…"
+        case .installFailed:
+            return "Update failed"
+        default:
+            return ""
+        }
+    }
+
+    private var tooltip: String {
+        switch updates.status {
+        case .available(let release):
+            return updates.canInstallInPlace && release.dmgURL != nil
+                ? "Click to download and install Arcty \(release.version.description). Running sessions stay alive."
+                : "Open Arcty \(release.version.description) on GitHub."
+        case .installFailed(_, let reason):
+            return "\(reason)\nClick to open the release on GitHub."
+        default:
+            return ""
+        }
+    }
+
+    private func primaryAction() {
+        switch updates.status {
+        case .available(let release):
+            updates.install(release)
+        case .installFailed(let release, _):
+            NSWorkspace.shared.open(release.page)
+        default:
+            break
+        }
+    }
+
+    private var dismissAction: (() -> Void)? {
+        switch updates.status {
+        case .available(let release), .installFailed(let release, _):
+            return { withAnimation(DS.ease) { updates.dismissFooter(for: release.version) } }
+        case .downloading:
+            return { updates.cancelInstall() }
+        default:
+            return nil
+        }
+    }
+}
+
 /// "Reopen Tab" for a few seconds after a tab closes, like an undo toast, then out of the way.
 private struct ReopenHint: View {
     let closedAt: Date?
@@ -1179,6 +1452,52 @@ private struct ReopenHint: View {
 
 /// The menu behind "+" when not every space fits in the strip: opens under the click.
 @MainActor
+private struct SpaceListRow: View {
+    let space: Space
+    let isSelected: Bool
+    let color: Color
+    let palette: ThemeEngine.Palette
+    let selectionNamespace: Namespace.ID
+    let select: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: select) {
+            HStack(spacing: DS.Sidebar.iconGap) {
+                Circle()
+                    .fill(color)
+                    .frame(width: 8, height: 8)
+                    .shadow(color: color.opacity(isSelected ? 0.6 : 0), radius: 3)
+                    .frame(width: DS.Sidebar.iconColumn)
+                Text(space.name)
+                    .font(DS.ui(DS.Text.body, isSelected ? .semibold : .medium))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 0)
+            }
+            .foregroundColor(isSelected ? palette.textPrimary.swiftUIColor : palette.textSecondary.swiftUIColor)
+            .padding(.horizontal, DS.Sidebar.rowPadding)
+            .frame(height: DS.Sidebar.sectionHeaderHeight)
+            .background {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: DS.radiusMedium, style: .continuous)
+                        .fill(palette.surfaceSelected.swiftUIColor)
+                        .matchedGeometryEffect(id: "space-selection", in: selectionNamespace)
+                } else if isHovered {
+                    RoundedRectangle(cornerRadius: DS.radiusMedium, style: .continuous)
+                        .fill(palette.surfaceHover.swiftUIColor)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableStyle(scale: 0.99))
+        .onHover { hovering in
+            withAnimation(DS.quickEase) { isHovered = hovering }
+        }
+    }
+}
+
+@MainActor
 enum SpacesMenu {
     private final class Handler: NSObject {
         let action: () -> Void
@@ -1186,11 +1505,38 @@ enum SpacesMenu {
         @objc func run() { action() }
     }
 
-    static func show(spaces: [Space], current: String, select: @escaping (String) -> Void, newSpace: @escaping () -> Void) {
+    static func show(
+        spaces: [Space],
+        current: String,
+        select: @escaping (String) -> Void,
+        newSpace: @escaping () -> Void,
+        toggleLayout: @escaping () -> Void
+    ) {
+        popUp { add in
+            for space in spaces {
+                add(space.name, SidebarView.dot(space.accentHex), space.id == current) { select(space.id) }
+            }
+            add(nil, nil, false) {}
+            add("New Space from Folder…", nil, false, newSpace)
+            add(nil, nil, false) {}
+            add("Show Spaces as List", nil, false, toggleLayout)
+        }
+    }
+
+    static func showListMenu(newSpace: @escaping () -> Void, toggleLayout: @escaping () -> Void) {
+        popUp { add in
+            add("New Space from Folder…", nil, false, newSpace)
+            add(nil, nil, false) {}
+            add("Show Spaces as Strip", nil, false, toggleLayout)
+        }
+    }
+
+    private static func popUp(_ build: ((String?, NSImage?, Bool, @escaping () -> Void) -> Void) -> Void) {
         guard let event = NSApp.currentEvent, let window = event.window, let content = window.contentView else { return }
         let menu = NSMenu()
         var handlers: [Handler] = []
-        func item(_ title: String, image: NSImage? = nil, on: Bool = false, _ action: @escaping () -> Void) {
+        build { title, image, on, action in
+            guard let title else { menu.addItem(.separator()); return }
             let handler = Handler(action)
             handlers.append(handler)
             let item = NSMenuItem(title: title, action: #selector(Handler.run), keyEquivalent: "")
@@ -1199,11 +1545,6 @@ enum SpacesMenu {
             item.state = on ? .on : .off
             menu.addItem(item)
         }
-        for space in spaces {
-            item(space.name, image: SidebarView.dot(space.accentHex), on: space.id == current) { select(space.id) }
-        }
-        menu.addItem(.separator())
-        item("New Space from Folder…", newSpace)
         // The menu doesn't own its targets: keep them for as long as it is open.
         objc_setAssociatedObject(menu, &handlersKey, handlers, .OBJC_ASSOCIATION_RETAIN)
         let point = content.convert(event.locationInWindow, from: nil)
