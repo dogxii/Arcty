@@ -24,6 +24,15 @@ npx wrangler login
 npx wrangler deploy
 ```
 
+## Custom domain (optional)
+
+`*.workers.dev` is blocked on some networks. If you have a domain on Cloudflare, open your deployed
+`arcty-relay` Worker in the Cloudflare dashboard → **Settings › Domains & Routes › Add › Custom
+Domain** (for example `arcty-relay.example.com`). Both domains reach the same Worker and room, so
+your Mac secret and paired iPhone tokens stay the same: update **Relay address** in Mac
+**Arcty › Settings › iPhone**, and (if you're already away from home) update the relay URL in
+iOS **Settings › Macs › ⓘ** without re-pairing.
+
 ## Keep it to your own Macs (optional)
 
 Anyone who knows the address can open rooms on your relay. To serve only your Macs, set

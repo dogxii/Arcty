@@ -7,6 +7,7 @@ struct HomeView: View {
     @EnvironmentObject private var library: MacLibrary
     @State private var path: [String] = []
     @State private var showSettings = false
+    @State private var settingsMacID: String?
     @State private var showNewTab = false
     @State private var closing: RemotePane?
 
@@ -17,7 +18,12 @@ struct HomeView: View {
         NavigationStack(path: $path) {
             List {
                 if connection.status != .connected {
-                    Section { ConnectionBanner(connection: connection) }
+                    Section {
+                        ConnectionBanner(connection: connection, openConnectionSettings: connection.isDemo ? nil : {
+                            settingsMacID = connection.mac.id
+                            showSettings = true
+                        })
+                    }
                 }
                 if !needsYou.isEmpty {
                     Section {
@@ -96,7 +102,9 @@ struct HomeView: View {
             .navigationDestination(for: String.self) { paneID in
                 PaneView(connection: connection, paneID: paneID)
             }
-            .sheet(isPresented: $showSettings) { SettingsView() }
+            .sheet(isPresented: $showSettings, onDismiss: { settingsMacID = nil }) {
+                SettingsView(initialMacID: settingsMacID)
+            }
             .overlay(alignment: .top) { NoticeToast(connection: connection) }
             .onReceive(library.$paneToOpen) { link in
                 guard let link, link.macID == connection.id else { return }
@@ -113,6 +121,11 @@ struct HomeView: View {
             #if DEBUG
             if ProcessInfo.processInfo.environment["ARCTY_DEBUG_SHOW_SETTINGS"] != nil {
                 try? await Task.sleep(for: .seconds(1))
+                showSettings = true
+            }
+            if ProcessInfo.processInfo.environment["ARCTY_DEBUG_SHOW_CONNECTION_SETTINGS"] != nil {
+                try? await Task.sleep(for: .seconds(1))
+                settingsMacID = library.macs.first?.id
                 showSettings = true
             }
             if ProcessInfo.processInfo.environment["ARCTY_DEBUG_NEW_TAB"] != nil {
@@ -304,6 +317,7 @@ struct NeedsYouRow: View {
 struct ConnectionBanner: View {
     @ObservedObject var connection: MacConnection
     @EnvironmentObject private var library: MacLibrary
+    var openConnectionSettings: (() -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -321,6 +335,9 @@ struct ConnectionBanner: View {
                 .foregroundStyle(.secondary)
             if connection.status == .unpaired {
                 Button("Forget This Mac", role: .destructive) { library.forget(connection.mac.id) }
+                    .font(.footnote.weight(.semibold))
+            } else if case .unreachable = connection.status, let openConnectionSettings {
+                Button("Connection Settings…", action: openConnectionSettings)
                     .font(.footnote.weight(.semibold))
             }
         }
@@ -341,8 +358,11 @@ struct ConnectionBanner: View {
         case .unpaired: return String(localized: "Pair again from Arcty › Settings › iPhone on your Mac.")
         case .connecting: return String(localized: "Make sure Arcty is open on your Mac.")
         default:
-            if connection.mac.relay != nil {
-                return String(localized: "Open Arcty on your Mac and check that Settings › iPhone is on. Pull down to try again.")
+            if connection.mac.usesWorkersDevRelay {
+                return String(localized: "Open Arcty on your Mac and check Settings › iPhone. Away from home, workers.dev may be blocked on this network — try a custom relay domain, a proxy, or Tailscale.")
+            }
+            if connection.mac.effectiveRelay != nil {
+                return String(localized: "Open Arcty on your Mac and check that Settings › iPhone is on and its relay address matches. Pull down to try again.")
             }
             return String(localized: "Open Arcty on your Mac, check that Settings › iPhone is on, and put this iPhone on the same Wi-Fi as your Mac. Pull down to try again.")
         }
