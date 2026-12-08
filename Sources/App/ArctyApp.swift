@@ -255,8 +255,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let releasePage = (userInfo[UpdateChecker.releaseURLUserInfoKey] as? String).flatMap(URL.init(string:))
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
-                if let releasePage {
-                    NSWorkspace.shared.open(releasePage)
+                if releasePage != nil {
+                    NSApp.activate(ignoringOtherApps: true)
+                    SettingsWindowController.shared.show(.general)
                     return
                 }
                 NSApp.activate(ignoringOtherApps: true)

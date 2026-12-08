@@ -188,6 +188,10 @@ public final class AgentProcessMonitor {
                    pane.agentTitle == nil || pane.agentTitle == pane.sessionTitle {
                     pane.agentTitle = title
                     pane.sessionTitle = title
+                } else if report.agent == .agy, report.session != nil, report.session?.title == nil,
+                          pane.sessionTitle != nil, pane.agentTitle == pane.sessionTitle {
+                    pane.agentTitle = nil
+                    pane.sessionTitle = nil
                 }
                 if pane.agentCLI != report.agent {
                     pane.agentCLI = report.agent
@@ -353,9 +357,10 @@ public final class AgentProcessMonitor {
             if agent != .none {
                 screen = probe.knownBusy ? ScreenSignals(waiting: false, busy: true) : readScreenSignals(sessionName: probe.sessionName)
             }
-            // Conversations that started before this agent process belong to an earlier run.
+            // Match the exact conversation of this agent process when possible (agy lock files),
+            // otherwise fall back to conversations modified after the process started.
             let session = agentProcess.flatMap { process, agent in
-                AgentSessionIndex.info(agent: agent, cwd: probe.cwd, since: ProcessInspector.startTime(of: process.pid))
+                AgentSessionIndex.info(agent: agent, pid: process.pid, cwd: probe.cwd, since: ProcessInspector.startTime(of: process.pid))
             }
             if session?.busy == true, screen?.waiting != true {
                 screen = ScreenSignals(waiting: false, busy: true)

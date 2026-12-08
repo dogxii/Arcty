@@ -30,8 +30,8 @@ final class MacConnection: ObservableObject, Identifiable {
     /// The pane of a tab this phone just opened, to show it.
     @Published var openedPane: String?
 
-    /// Updated when the Mac reports new addresses or relay details.
-    private(set) var mac: PairedMac
+    /// Updated when the Mac reports new addresses or relay details, or when edited in Settings.
+    @Published private(set) var mac: PairedMac
     nonisolated let id: String
     var isDemo: Bool { demoEngine != nil }
 
@@ -92,6 +92,18 @@ final class MacConnection: ObservableObject, Identifiable {
         try? await connect()
     }
 
+    /// Applies phone-side connection edits (custom relay URL or direct host) and reconnects right away.
+    func apply(_ updated: PairedMac) {
+        guard updated != mac else { return }
+        mac = updated
+        guard wanted, !isDemo else { return }
+        channel?.close()
+        channel = nil
+        pingTask?.cancel()
+        failures = 0
+        Task { try? await connect() }
+    }
+
     /// Connects now. With `pairingCode`, this is the first connection (pairing).
     func connect(pairingCode: String? = nil) async throws {
         retryTask?.cancel()
@@ -113,6 +125,9 @@ final class MacConnection: ObservableObject, Identifiable {
             updated.name = server.macName
             if let hosts = server.hosts, !hosts.isEmpty { updated.hosts = hosts }
             updated.relay = server.relay
+            if let custom = updated.customRelayURL, server.relay?.url == custom {
+                updated.customRelayURL = nil
+            }
             if updated != mac {
                 mac = updated
                 MacLibrary.shared.update(updated)
@@ -298,11 +313,11 @@ final class MacConnection: ObservableObject, Identifiable {
         let identity = PhoneIdentity.key
         let port = NWEndpoint.Port(rawValue: mac.port) ?? NWEndpoint.Port(rawValue: RemoteProtocol.defaultPort)!
         var endpoints: [@Sendable () async -> NWEndpoint?] = [{ await BonjourFinder.find(macID: mac.id, timeout: 3) }]
-        for host in mac.hosts {
+        for host in mac.effectiveHosts {
             endpoints.append { .hostPort(host: NWEndpoint.Host(host), port: port) }
         }
 
-        let relay = mac.relay
+        let relay = mac.effectiveRelay
         return try await withCheckedThrowingContinuation { continuation in
             let race = Race(attempts: endpoints.count + (relay == nil ? 0 : 1), continuation: continuation)
             if let relay {

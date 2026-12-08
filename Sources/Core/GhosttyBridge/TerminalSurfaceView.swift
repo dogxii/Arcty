@@ -356,6 +356,38 @@ public final class TerminalSurfaceView: NSView {
         menu.addItem(.separator())
         add("Find…", #selector(contextFind), enabled: surface != nil)
         add("Clear", #selector(contextClear), enabled: surface != nil)
+        if let pane = WorkspaceStore.shared.state.panes[paneID], pane.agentCLI.canResume {
+            let sessionID = AgentSessionHistory.liveSessionID(
+                for: pane,
+                pid: AgentProcessMonitor.shared.agentPID(for: paneID)
+            )
+            menu.addItem(.separator())
+            let handoff = NSMenuItem(title: "Copy Handoff Prompt", action: #selector(contextCopyHandoffPrompt(_:)), keyEquivalent: "")
+            handoff.target = self
+            handoff.isEnabled = sessionID != nil
+            handoff.representedObject = sessionID
+            menu.addItem(handoff)
+
+            let copySession = NSMenuItem(title: "Copy Session", action: nil, keyEquivalent: "")
+            copySession.isEnabled = sessionID != nil
+            if let sessionID {
+                let sub = NSMenu()
+                sub.autoenablesItems = false
+                func addSub(_ title: String, _ action: Selector) {
+                    let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+                    item.target = self
+                    item.representedObject = sessionID
+                    sub.addItem(item)
+                }
+                addSub("Session ID", #selector(contextCopySessionID(_:)))
+                addSub("Transcript Path", #selector(contextCopyTranscriptPath(_:)))
+                if pane.agentCLI.resumeCommand(sessionID: sessionID) != nil {
+                    addSub("Resume Command", #selector(contextCopyResumeCommand(_:)))
+                }
+                copySession.submenu = sub
+            }
+            menu.addItem(copySession)
+        }
         return menu
     }
 
@@ -363,6 +395,15 @@ public final class TerminalSurfaceView: NSView {
     @objc private func contextSplitDown() { performBindingAction("new_split:down") }
     @objc private func contextFind() { performBindingAction("start_search") }
     @objc private func contextClear() { performBindingAction("clear_screen") }
+    @objc private func contextCopyHandoffPrompt(_ sender: NSMenuItem) { copySession(.handoffPrompt, sender) }
+    @objc private func contextCopySessionID(_ sender: NSMenuItem) { copySession(.sessionID, sender) }
+    @objc private func contextCopyTranscriptPath(_ sender: NSMenuItem) { copySession(.transcriptPath, sender) }
+    @objc private func contextCopyResumeCommand(_ sender: NSMenuItem) { copySession(.resumeCommand, sender) }
+
+    private func copySession(_ kind: AgentSessionHistory.CopyKind, _ sender: NSMenuItem) {
+        guard let pane = WorkspaceStore.shared.state.panes[paneID] else { return }
+        AgentSessionHistory.copy(kind, for: pane, sessionID: sender.representedObject as? String)
+    }
 
     @objc public func paste(_ sender: Any?) {
         let pb = NSPasteboard.general

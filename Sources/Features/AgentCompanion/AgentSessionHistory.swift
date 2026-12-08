@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import SQLite3
 
@@ -95,6 +96,119 @@ enum AgentSessionHistory {
             return nil
         }
         return id
+    }
+
+    /// The conversation a running Codex process is writing, if it holds its `rollout-…-<uuid>.jsonl`
+    /// file open.
+    nonisolated static func codexLiveSession(pid: pid_t) -> String? {
+        guard let paths = ProcessInspector.openFilePaths(of: pid) else { return nil }
+        for path in paths where path.contains("/.codex/sessions/") && path.hasSuffix(".jsonl") {
+            let stem = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
+            // rollout-YYYY-MM-DDTHH-MM-SS-<uuid> (UUID is 36 chars at the end).
+            guard stem.hasPrefix("rollout-"), stem.count > 37 else { continue }
+            let id = String(stem.suffix(36))
+            if UUID(uuidString: id) != nil { return id }
+        }
+        return nil
+    }
+
+    /// Fast, non-blocking live session ID lookup for a pane (exact PID check where available,
+    /// falling back to `pane.agentSession` tracked by `ConversationKeeper`).
+    nonisolated static func liveSessionID(for pane: PaneMetadata, pid: pid_t?) -> String? {
+        guard pane.agentCLI.canResume else { return nil }
+        let remembered = pane.agentSession?.agent == pane.agentCLI ? pane.agentSession?.sessionID : nil
+        switch pane.agentCLI {
+        case .claude:
+            return pid.flatMap(claudeLiveSession(pid:)) ?? remembered
+        case .agy:
+            if let pid, let ids = AgentSessionIndex.antigravityConversationIDs(pid: pid) {
+                return ids.first
+            }
+            return remembered
+        case .codex:
+            return pid.flatMap(codexLiveSession(pid:)) ?? remembered
+        case .opencode:
+            return remembered
+        default:
+            return nil
+        }
+    }
+
+    /// Local transcript or database file holding the conversation, if present on disk.
+    nonisolated static func transcriptPath(agent: AgentCLI, sessionID: String) -> String? {
+        let fm = FileManager.default
+        switch agent {
+        case .claude, .codex:
+            return AgentTranscript.file(for: AgentSessionRef(agent: agent, sessionID: sessionID, title: ""))?.path
+        case .agy:
+            let transcript = home.appendingPathComponent(".gemini/antigravity-cli/brain/\(sessionID)/.system_generated/logs/transcript.jsonl").path
+            if fm.fileExists(atPath: transcript) { return transcript }
+            let db = home.appendingPathComponent(".gemini/antigravity-cli/conversations/\(sessionID).db").path
+            return fm.fileExists(atPath: db) ? db : nil
+        case .opencode:
+            let db = home.appendingPathComponent(".local/share/opencode/opencode.db").path
+            return fm.fileExists(atPath: db) ? db : nil
+        default:
+            return nil
+        }
+    }
+
+    enum CopyKind: Sendable {
+        case handoffPrompt
+        case sessionID
+        case transcriptPath
+        case resumeCommand
+    }
+
+    /// Builds a concise, ready-to-paste prompt so another agent can read the local transcript
+    /// and continue this conversation.
+    nonisolated static func handoffPrompt(agent: AgentCLI, sessionID: String, cwd: String, transcriptPath: String?) -> String {
+        var lines = [
+            "Continue this \(agent.displayName) session in \(cwd):",
+            "- Session ID: \(sessionID)"
+        ]
+        if let transcriptPath {
+            let label = agent == .opencode ? "Session DB" : "Transcript"
+            lines.append("- \(label): \(transcriptPath)")
+        }
+        if let resume = agent.resumeCommand(sessionID: sessionID) {
+            lines.append("- Resume command: `\(resume)`")
+        }
+        lines.append("")
+        if transcriptPath != nil {
+            lines.append("Read the recent turns of this session to pick up the context, briefly summarize where things stand, and continue from there.")
+        } else {
+            lines.append("Pick up the context from this session, briefly summarize where things stand, and continue from there.")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// Copies the requested session info to the system clipboard (resolving file paths off the
+    /// main thread so right-click menus stay instant).
+    @MainActor
+    static func copy(_ kind: CopyKind, for pane: PaneMetadata, sessionID: String?) {
+        guard let sessionID, !sessionID.isEmpty else { NSSound.beep(); return }
+        let agent = pane.agentCLI
+        let cwd = pane.cwd
+        DispatchQueue.global(qos: .userInitiated).async {
+            let text: String?
+            switch kind {
+            case .sessionID:
+                text = sessionID
+            case .resumeCommand:
+                text = agent.resumeCommand(sessionID: sessionID)
+            case .transcriptPath:
+                text = transcriptPath(agent: agent, sessionID: sessionID)
+            case .handoffPrompt:
+                let path = transcriptPath(agent: agent, sessionID: sessionID)
+                text = handoffPrompt(agent: agent, sessionID: sessionID, cwd: cwd, transcriptPath: path)
+            }
+            DispatchQueue.main.async {
+                guard let text, !text.isEmpty else { NSSound.beep(); return }
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+            }
+        }
     }
 
     private static func claudeSession(_ file: URL) -> PastSession? {
@@ -320,9 +434,22 @@ extension AgentCLI {
 }
 
 extension WorkspaceStore {
-    /// The pane already running `session`, if one is: same agent, same folder, and the
-    /// conversation written to in the last two minutes (it is live, not an old one).
+    /// The pane already running `session`, if one is. For Antigravity, matches the exact
+    /// conversation lock held by each pane's process; for other agents, matches a unique pane
+    /// in the same folder when the conversation was updated in the last two minutes.
     func livePane(for session: PastSession) -> PaneMetadata? {
+        if session.agent == .agy {
+            var checkedAll = true
+            for pane in state.panes.values where pane.agentCLI == .agy {
+                guard let pid = AgentProcessMonitor.shared.agentPID(for: pane.id),
+                      let ids = AgentSessionIndex.antigravityConversationIDs(pid: pid) else {
+                    checkedAll = false
+                    continue
+                }
+                if ids.contains(session.sessionID) { return pane }
+            }
+            if checkedAll { return nil }
+        }
         guard Date().timeIntervalSince(session.updated) < 120 else { return nil }
         let folder = URL(fileURLWithPath: session.cwd).standardizedFileURL.path
         let matches = state.panes.values.filter {

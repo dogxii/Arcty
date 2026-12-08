@@ -17,9 +17,9 @@ enum AgentSessionIndex {
         var busy: Bool?
     }
 
-    static func info(agent: AgentCLI, cwd: String, since: Date?) -> Info? {
+    static func info(agent: AgentCLI, pid: pid_t? = nil, cwd: String, since: Date?) -> Info? {
         switch agent {
-        case .agy: return antigravity(cwd: cwd, since: since)
+        case .agy: return antigravity(pid: pid, cwd: cwd, since: since)
         case .opencode: return opencode(cwd: cwd, since: since)
         default: return nil
         }
@@ -30,8 +30,43 @@ enum AgentSessionIndex {
     private static let agyDB = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent(".gemini/antigravity-cli/conversation_summaries.db").path
 
-    private static func antigravity(cwd: String, since: Date?) -> Info? {
-        // workspace_uris is a JSON array of file:// URIs.
+    /// Exact conversation IDs held open by an `agy` process via its presence lock file
+    /// (`~/.gemini/antigravity-cli/presence/<uuid>.lock`, or `conversations/<uuid>.db`).
+    /// Returns `nil` only if the process's fd table couldn't be inspected; an empty array means
+    /// this `agy` instance has no active conversation yet.
+    static func antigravityConversationIDs(pid: pid_t) -> [String]? {
+        guard let paths = ProcessInspector.openFilePaths(of: pid) else { return nil }
+        var fromPresence: [String] = []
+        var fromDB: [String] = []
+        for path in paths {
+            if let range = path.range(of: "/antigravity-cli/presence/"), path.hasSuffix(".lock") {
+                let id = String(path[range.upperBound...].dropLast(5))
+                if UUID(uuidString: id) != nil, !fromPresence.contains(id) { fromPresence.append(id) }
+            } else if let range = path.range(of: "/antigravity-cli/conversations/"), path.hasSuffix(".db") {
+                let id = String(path[range.upperBound...].dropLast(3))
+                if UUID(uuidString: id) != nil, !fromDB.contains(id) { fromDB.append(id) }
+            }
+        }
+        return fromPresence.isEmpty ? fromDB : fromPresence
+    }
+
+    private static func antigravity(pid: pid_t?, cwd: String, since: Date?) -> Info? {
+        // Match this exact agy process's own conversation when its open fds are readable, so
+        // multiple agy panes in the same workspace never mirror each other's running state or title.
+        if let pid, let ids = antigravityConversationIDs(pid: pid) {
+            guard !ids.isEmpty else { return Info(title: nil, busy: false) }
+            let placeholders = (1...ids.count).map { "?\($0)" }.joined(separator: ", ")
+            let sql = """
+                SELECT title, not_fully_idle, status FROM conversation_summaries
+                WHERE conversation_id IN (\(placeholders)) AND nesting_depth = 0
+                ORDER BY last_modified_time DESC LIMIT 1
+                """
+            return query(agyDB, sql, ids) { stmt in
+                antigravityRow(stmt)
+            }
+        }
+
+        // Fallback when the process's open files can't be read: newest conversation in this cwd.
         let raw = "%\"file://\(cwd)\"%"
         let encoded = "%\"file://\(cwd.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? cwd)\"%"
         var sql = """
@@ -46,12 +81,16 @@ enum AgentSessionIndex {
         }
         sql += " ORDER BY last_modified_time DESC LIMIT 1"
         return query(agyDB, sql, args) { stmt in
-            let title = text(stmt, 0)
-            let notIdle = sqlite3_column_int(stmt, 1) != 0
-            let status = text(stmt, 2) ?? ""
-            let running = notIdle || (!status.isEmpty && status != "CASCADE_RUN_STATUS_IDLE")
-            return Info(title: title.flatMap { $0.isEmpty ? nil : $0 }, busy: running)
+            antigravityRow(stmt)
         }
+    }
+
+    private static func antigravityRow(_ stmt: OpaquePointer) -> Info {
+        let title = text(stmt, 0)
+        let notIdle = sqlite3_column_int(stmt, 1) != 0
+        let status = text(stmt, 2) ?? ""
+        let running = notIdle || (!status.isEmpty && status != "CASCADE_RUN_STATUS_IDLE")
+        return Info(title: title.flatMap { $0.isEmpty ? nil : $0 }, busy: running)
     }
 
     // MARK: opencode

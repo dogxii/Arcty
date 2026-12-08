@@ -226,6 +226,10 @@ public struct WorkspaceTab: Codable, Equatable, Identifiable, Sendable {
     public var lastActiveAt: Date
     /// Name set explicitly by the user (Rename Tab). When nil the sidebar derives a title from the cwd.
     public var customTitle: String?
+    /// Keeps a split tab's nested pane rows expanded in the sidebar even when another tab is selected.
+    public var keepExpanded: Bool?
+
+    public var isKeptExpanded: Bool { keepExpanded == true }
 
     public init(
         id: String = UUID().uuidString.lowercased(),
@@ -547,6 +551,12 @@ public final class WorkspaceStore: ObservableObject {
     public func togglePin(tabID: String) {
         guard let idx = state.tabs.firstIndex(where: { $0.id == tabID }) else { return }
         state.tabs[idx].isPinned.toggle()
+        save()
+    }
+
+    public func toggleKeepExpanded(tabID: String) {
+        guard let idx = state.tabs.firstIndex(where: { $0.id == tabID }) else { return }
+        state.tabs[idx].keepExpanded = state.tabs[idx].isKeptExpanded ? nil : true
         save()
     }
 
